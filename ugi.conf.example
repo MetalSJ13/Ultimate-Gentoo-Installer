@@ -1,0 +1,25 @@
+# Ultimate Gentoo Installer - configuration
+# Copy to ugi.conf (next to gentoo-auto.sh) or pass with -c FILE.
+# Every setting is optional; the values below are the defaults.
+
+UGI_TIMEZONE="America/New_York"   # see /usr/share/zoneinfo
+UGI_LOCALE="en_US.UTF-8"
+UGI_KEYMAP="us"                   # console keymap
+UGI_HOSTNAME="gentoo"
+UGI_USER=""                       # empty = ask during install
+
+# hybrid: use Gentoo's official binary packages when they match your USE flags,
+#         compile the rest locally with -march=native (recommended)
+# source: compile everything locally
+UGI_BUILD="hybrid"
+
+# baseline: security defaults that should not break a desktop
+# hardened: adds init_on_free=1, reboot on kernel oops, kexec disabled, SysRq off
+UGI_HARDENING="baseline"
+
+# yes: pass SSD TRIM through LUKS (better SSD performance; an attacker with the
+#      disk can see which blocks are in use)
+UGI_LUKS_DISCARD="no"
+
+UGI_ESP_SIZE_MIB="1024"           # holds GRUB, kernels and initramfs
+UGI_LIBVIRT_SUBVOL="yes"          # separate no-CoW subvolume for VM images

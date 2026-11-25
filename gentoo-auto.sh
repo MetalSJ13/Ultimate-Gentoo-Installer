@@ -1,610 +1,533 @@
 #!/bin/bash
+# ==============================================================================
+# Ultimate Gentoo Installer - host stage (runs on the live ISO)
+#
+# Phase 0 "stabilize" version. Usage:
+#   ./gentoo-auto.sh [-c ugi.conf] /dev/sdX
+#
+# Re-running the script on the same disk offers to RESUME: it unlocks the
+# existing LUKS container, re-mounts everything and continues from the last
+# completed step (state is stored on the target disk, so it survives reboots).
+# ==============================================================================
 
-set -euo pipefail
-TARGET_DISK="${1:?Error: Disk device argument required! Usage: ./install.sh /dev/sdX}"
+set -Eeuo pipefail
 
-if [[ "$TARGET_DISK" =~ nvme ]]; then
-    EFI_PART="${TARGET_DISK}p1"
-    CRYPT_PART="${TARGET_DISK}p2"
-else
-    EFI_PART="${TARGET_DISK}1"
-    CRYPT_PART="${TARGET_DISK}2"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# ------------------------------------------------------------------------------
+# Arguments & configuration
+# ------------------------------------------------------------------------------
+usage() {
+    echo "Usage: $0 [-c config-file] /dev/<disk>"
+    echo "  -c FILE   configuration file (default: ./ugi.conf if present)"
+    exit 1
+}
+
+CONFIG_FILE=""
+while getopts ":c:h" opt; do
+    case "$opt" in
+        c) CONFIG_FILE="$OPTARG" ;;
+        *) usage ;;
+    esac
+done
+shift $((OPTIND - 1))
+[[ $# -eq 1 ]] || usage
+TARGET_DISK="$1"
+
+if [[ -z "$CONFIG_FILE" && -f "$SCRIPT_DIR/ugi.conf" ]]; then
+    CONFIG_FILE="$SCRIPT_DIR/ugi.conf"
+fi
+if [[ -n "$CONFIG_FILE" ]]; then
+    [[ -f "$CONFIG_FILE" ]] || { echo "Config file not found: $CONFIG_FILE"; exit 1; }
+    # shellcheck source=/dev/null
+    source "$CONFIG_FILE"
 fi
 
-TIMEZONE="America/New_York"
-LOCALE="en_US.UTF-8"
+# Defaults (override in ugi.conf)
+: "${UGI_TIMEZONE:=America/New_York}"
+: "${UGI_LOCALE:=en_US.UTF-8}"
+: "${UGI_KEYMAP:=us}"
+: "${UGI_HOSTNAME:=gentoo}"
+: "${UGI_USER:=}"                   # prompted for if empty
+: "${UGI_BUILD:=hybrid}"            # hybrid | source
+: "${UGI_HARDENING:=baseline}"      # baseline | hardened
+: "${UGI_LUKS_DISCARD:=no}"         # yes = pass TRIM through LUKS (faster SSD, leaks used-block map)
+: "${UGI_ESP_SIZE_MIB:=1024}"
+: "${UGI_LIBVIRT_SUBVOL:=yes}"      # separate no-CoW subvolume for VM images
+
 MNT="/mnt/gentoo"
-HOSTNAME="gentoo-desktop"
-LOG_FILE="./install.log"
+MAPPER_NAME="root"
+MAPPER="/dev/mapper/${MAPPER_NAME}"
 STAGE3_BASE="https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-desktop-openrc"
-STATE_DIR="/tmp/gentoo-install-state"
-mkdir -p "$STATE_DIR"
+STAGE3_INDEX="latest-stage3-amd64-desktop-openrc.txt"
+BINHOST_BASE="https://distfiles.gentoo.org/releases/amd64/binpackages/23.0"
+GENTOO_KEY="/usr/share/openpgp-keys/gentoo-release.asc"
+BTRFS_OPTS="compress=zstd:3,noatime"
+LOG_FILE="/tmp/ugi-install.log"
+STATE_DIR_REL="var/lib/ugi/state"
 
-# ==============================================================================
-# SAFETY & SETUP
-# ==============================================================================
+# ------------------------------------------------------------------------------
+# Logging & error handling
+# ------------------------------------------------------------------------------
+exec > >(tee -a "$LOG_FILE") 2>&1
 
-# Ensure script runs as root
-[[ $EUID -ne 0 ]] && { echo "❌ ERROR: Must be run as root"; exit 1; }
+log()  { echo "[$(date '+%F %T')] [INFO]  $*"; }
+warn() { echo "[$(date '+%F %T')] [WARN]  $*"; }
+die()  { echo "[$(date '+%F %T')] [ERROR] $*"; exit 1; }
 
-# Logging Setup
-exec > >(tee -a "$LOG_FILE")
-exec 2>&1
-
-echo "[INFO] Starting Gentoo Install on ${TARGET_DISK}"
-echo "==========================================================="
-
-function log() {
-    echo "--- $(date '+%Y-%m-%d %H:%M:%S') ---" >> "$LOG_FILE"
+save_log() {
+    if mountpoint -q "$MNT" 2>/dev/null && [[ -d "$MNT/var/log" ]]; then
+        mkdir -p "$MNT/var/log/ugi"
+        cp -f "$LOG_FILE" "$MNT/var/log/ugi/install.log" 2>/dev/null || true
+    fi
 }
 
+on_error() {
+    local line="$1" cmd="$2" code="$3"
+    echo
+    echo "[ERROR] Command failed (exit $code) at line $line:"
+    echo "        $cmd"
+    echo "[ERROR] Full log: $LOG_FILE"
+    echo "[ERROR] Fix the problem and re-run this script; it will offer to resume."
+    save_log
+}
+trap 'on_error "$LINENO" "$BASH_COMMAND" "$?"' ERR
 
-partition_disk() {
-    log "=== Partitioning Disk ==="
+confirm() {
+    local prompt="$1" answer
+    read -rp "$prompt (yes/no): " answer
+    [[ "$answer" == "yes" ]]
+}
 
-    if lsblk -n "$TARGET_DISK" | grep -q part; then
-        echo "⚠️ Existing partitions detected on ${TARGET_DISK}"
-        read -rp "Wipe and repartition disk? (yes/no): " confirm
-        [[ "$confirm" == "yes" ]] || {
-            echo "Aborted."
-            exit 0
-        }
+# ------------------------------------------------------------------------------
+# Step runner (state lives on the target disk once it is mounted)
+# ------------------------------------------------------------------------------
+state_dir() { echo "$MNT/$STATE_DIR_REL"; }
+step_done() { [[ -f "$(state_dir)/$1" ]]; }
+mark_done() { mkdir -p "$(state_dir)"; touch "$(state_dir)/$1"; }
+
+run_step() {
+    local name="$1"; shift
+    if step_done "$name"; then
+        log "Skipping '$name' (already completed)"
+        return 0
+    fi
+    log "===== Step: $name ====="
+    "$@"
+    mark_done "$name"
+    save_log
+}
+
+# ------------------------------------------------------------------------------
+# Preflight checks
+# ------------------------------------------------------------------------------
+preflight() {
+    log "===== Preflight checks ====="
+    [[ $EUID -eq 0 ]] || die "Must be run as root."
+    [[ -d /sys/firmware/efi ]] || die "System is not booted in UEFI mode. Only UEFI is supported."
+    [[ "$(uname -m)" == "x86_64" ]] || die "Only x86_64 is supported."
+    [[ -b "$TARGET_DISK" ]] || die "$TARGET_DISK is not a block device."
+    [[ "$(lsblk -dno TYPE "$TARGET_DISK")" == "disk" ]] || die "$TARGET_DISK is not a whole disk (pass e.g. /dev/sda, not /dev/sda1)."
+
+    # Refuse the disk the live system is running from
+    local live_src
+    for live_src in /run/initramfs/live /mnt/cdrom /run/archiso/bootmnt; do
+        if mountpoint -q "$live_src" 2>/dev/null; then
+            local src_dev
+            src_dev="$(findmnt -no SOURCE "$live_src" || true)"
+            if [[ -n "$src_dev" ]] && [[ "/dev/$(lsblk -no PKNAME "$src_dev" 2>/dev/null | head -n1)" == "$TARGET_DISK" ]]; then
+                die "$TARGET_DISK holds the live installation medium."
+            fi
+        fi
+    done
+
+    local size_gib
+    size_gib=$(( $(lsblk -bdno SIZE "$TARGET_DISK") / 1024 / 1024 / 1024 ))
+    (( size_gib >= 40 )) || die "$TARGET_DISK is ${size_gib} GiB; at least 40 GiB is required."
+
+    local tool
+    for tool in parted wipefs mkfs.vfat mkfs.btrfs btrfs cryptsetup curl gpg tar xz partprobe udevadm blkid; do
+        command -v "$tool" >/dev/null || die "Required tool '$tool' not found on the live system."
+    done
+    [[ -f "$GENTOO_KEY" ]] || die "Gentoo release key not found at $GENTOO_KEY. Use official Gentoo install media."
+
+    log "Checking network connectivity (HTTPS)..."
+    curl -fsS --max-time 15 -o /dev/null "https://distfiles.gentoo.org/" \
+        || die "Cannot reach distfiles.gentoo.org over HTTPS. Configure networking first."
+
+    log "Syncing clock (needed for GPG and TLS)..."
+    if command -v chronyd >/dev/null; then
+        chronyd -q 'pool pool.ntp.org iburst' >/dev/null 2>&1 || warn "chronyd time sync failed; continuing."
+    elif command -v ntpd >/dev/null; then
+        ntpd -gq >/dev/null 2>&1 || warn "ntpd time sync failed; continuing."
     else
-        echo "⚠️ No partitions detected on ${TARGET_DISK}"
-        read -rp "Create partition layout? (yes/no): " confirm
-        [[ "$confirm" == "yes" ]] || {
-            echo "Aborted."
-            exit 0
-        }
+        warn "No NTP client found; make sure the system clock is correct: $(date)"
     fi
 
-    echo "=== Wiping existing signatures ==="
+    log "Preflight OK: $TARGET_DISK (${size_gib} GiB), $(nproc) threads, $(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024 )) GiB RAM"
+}
+
+# ------------------------------------------------------------------------------
+# Partition discovery (works for sdX, nvmeXnY, mmcblkX, loopX, ...)
+# ------------------------------------------------------------------------------
+discover_partitions() {
+    partprobe "$TARGET_DISK" 2>/dev/null || true
+    udevadm settle
+    local -a parts
+    mapfile -t parts < <(lsblk -lnpo NAME,TYPE "$TARGET_DISK" | awk '$2=="part"{print $1}')
+    [[ ${#parts[@]} -ge 2 ]] || return 1
+    EFI_PART="${parts[0]}"
+    CRYPT_PART="${parts[1]}"
+}
+
+# ------------------------------------------------------------------------------
+# Disk setup (fresh install)
+# ------------------------------------------------------------------------------
+partition_disk() {
+    echo
+    lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINTS "$TARGET_DISK"
+    echo
+    warn "ALL DATA ON $TARGET_DISK WILL BE DESTROYED."
+    confirm "Wipe $TARGET_DISK and install Gentoo?" || die "Aborted by user."
+
+    if lsblk -lnpo MOUNTPOINTS "$TARGET_DISK" | grep -q '/'; then
+        die "A partition on $TARGET_DISK is mounted. Unmount it first."
+    fi
+
+    log "Wiping signatures..."
     wipefs -af "$TARGET_DISK"
 
-    echo "=== Creating GPT layout ==="
-
+    log "Creating GPT: ${UGI_ESP_SIZE_MIB} MiB ESP + LUKS root"
     parted -s "$TARGET_DISK" mklabel gpt
-    parted -s "$TARGET_DISK" mkpart EFI fat32 1MiB 513MiB
+    parted -s "$TARGET_DISK" mkpart UGI_ESP fat32 1MiB "$((UGI_ESP_SIZE_MIB + 1))MiB"
     parted -s "$TARGET_DISK" set 1 esp on
-    parted -s "$TARGET_DISK" mkpart ROOT 513MiB 100%
+    parted -s "$TARGET_DISK" mkpart UGI_ROOT "$((UGI_ESP_SIZE_MIB + 1))MiB" 100%
 
-    partprobe "$TARGET_DISK"
-    udevadm settle
+    discover_partitions || die "Could not find the new partitions on $TARGET_DISK."
+    log "ESP: $EFI_PART  LUKS: $CRYPT_PART"
 
-    echo "=== Formatting EFI partition ==="
-    mkfs.vfat -F 32 "$EFI_PART"
+    mkfs.vfat -F 32 -n UGI_ESP "$EFI_PART"
 }
 
-echo "=== Setting up LUKS ==="
-
 setup_luks() {
-    if cryptsetup isLuks "${CRYPT_PART}"; then
-        echo "LUKS already exists, opening..."
-        cryptsetup open "${CRYPT_PART}" root || true
-        return
+    log "Creating LUKS2 container on $CRYPT_PART (argon2id). You will be asked for a passphrase."
+    modprobe dm-crypt 2>/dev/null || true
+    cryptsetup luksFormat --type luks2 --cipher aes-xts-plain64 --key-size 512 \
+        --hash sha512 --pbkdf argon2id --iter-time 2000 --label UGI_LUKS "$CRYPT_PART"
+    open_luks
+    if [[ "$UGI_LUKS_DISCARD" == "yes" ]]; then
+        log "Enabling persistent discard (TRIM) passthrough"
+        cryptsetup refresh --allow-discards --persistent "$MAPPER_NAME"
     fi
-    echo "=== Setting up LUKS ==="
-    modprobe dm-crypt
-    cryptsetup luksFormat --type luks2 --cipher aes-xts-plain64 --key-size 512 --hash sha512 --pbkdf argon2id --iter-time 5000 "$CRYPT_PART"
-    cryptsetup open "$CRYPT_PART" root
-    
+}
+
+open_luks() {
+    if [[ -b "$MAPPER" ]]; then
+        log "LUKS container already open"
+        return 0
+    fi
+    log "Unlocking $CRYPT_PART"
+    cryptsetup open "$CRYPT_PART" "$MAPPER_NAME"
 }
 
 setup_btrfs() {
-    echo "=== Creating Btrfs ==="
-    if blkid /dev/mapper/root | grep -q btrfs; then
-        echo "Btrfs already exists, skipping"
-        return
-    fi
-    mkfs.btrfs -L rootfs /dev/mapper/root
+    log "Creating Btrfs filesystem and subvolumes"
+    mkfs.btrfs -f -L UGI_ROOT "$MAPPER"
 
-    mount /dev/mapper/root /mnt
-    btrfs subvolume create /mnt/@
-    btrfs subvolume create /mnt/@/.snapshots
-    btrfs subvolume create /mnt/@home
-    btrfs subvolume create /mnt/@var_log
-    btrfs subvolume create /mnt/@var_cache
-    btrfs subvolume create /mnt/@distfiles
-    btrfs subvolume create /mnt/@ccache
-    btrfs subvolume create /mnt/@libvirt
-    btrfs subvolume create /mnt/@portage_tmp
-    umount /mnt
+    local tmp
+    tmp="$(mktemp -d)"
+    mount "$MAPPER" "$tmp"
+    local sv
+    for sv in @ @home @snapshots @var_log @var_cache @distfiles; do
+        btrfs subvolume create "$tmp/$sv"
+    done
+    [[ "$UGI_LIBVIRT_SUBVOL" == "yes" ]] && btrfs subvolume create "$tmp/@libvirt"
+    umount "$tmp"
+    rmdir "$tmp"
+}
+
+# ------------------------------------------------------------------------------
+# Mounting (an "ensure" step: runs on every invocation, idempotent)
+# ------------------------------------------------------------------------------
+mount_subvol() {
+    local subvol="$1" target="$2"
+    mkdir -p "$target"
+    if ! mountpoint -q "$target"; then
+        mount -o "subvol=${subvol},${BTRFS_OPTS}" "$MAPPER" "$target"
+    fi
+}
+
+subvol_exists() {
+    btrfs subvolume list "$MNT" 2>/dev/null | awk '{print $NF}' | grep -qx "$1"
 }
 
 mount_filesystems() {
-    echo "=== Mounting filesystems ==="
-
-    mkdir -p "$MNT"
-
-    if ! mountpoint -q "$MNT"; then
-        mount -o subvol=@,compress=zstd:3,noatime,ssd,space_cache=v2 \
-            /dev/mapper/root "$MNT"
-    else
-        echo "$MNT already mounted"
+    log "Mounting filesystems"
+    mount_subvol @ "$MNT"
+    mount_subvol @home "$MNT/home"
+    mount_subvol @var_log "$MNT/var/log"
+    mount_subvol @var_cache "$MNT/var/cache"
+    mount_subvol @distfiles "$MNT/var/cache/distfiles"
+    if subvol_exists @libvirt; then
+        mount_subvol @libvirt "$MNT/var/lib/libvirt/images"
+    fi
+    # @snapshots is mounted by the chroot stage after snapper creates its config,
+    # and through fstab after that.
+    if [[ -f "$MNT/etc/snapper/configs/root" ]]; then
+        mount_subvol @snapshots "$MNT/.snapshots"
     fi
 
-    mkdir -p "$MNT"/{home,efi,var/log,var/cache,var/tmp/ccache,var/tmp/portage,var/lib/libvirt/images}
-
-    # Mount subvolumes for Btrfs
-    mount -o subvol=@home,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/home"
-
-    mount -o subvol=@var_log,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/log"
-
-    mount -o subvol=@var_cache,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/cache"
-
-    mkdir -p "$MNT/var/cache/distfiles"
-  
-    mount -o subvol=@distfiles,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/cache/distfiles" 
- 
-    mount -o subvol=@ccache,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/tmp/ccache"
-
-    mount -o subvol=@portage_tmp,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/tmp/portage"
-
-    mount -o subvol=@libvirt,compress=zstd:3,noatime,ssd,space_cache=v2 \
-        /dev/mapper/root "$MNT/var/lib/libvirt/images"
-
-    mount "$EFI_PART" "$MNT/efi"
-   
+    mkdir -p "$MNT/boot"
+    if ! mountpoint -q "$MNT/boot"; then
+        mount "$EFI_PART" "$MNT/boot"
+    fi
 }
 
-echo "=== Downloading latest stage3 ==="
-
+# ------------------------------------------------------------------------------
+# Stage3
+# ------------------------------------------------------------------------------
 install_stage3() {
+    local work
+    work="$(mktemp -d)"
+    export GNUPGHOME="$work/gnupg"
+    mkdir -m 700 "$GNUPGHOME"
+    gpg --batch --quiet --import "$GENTOO_KEY"
 
-    echo "=== Checking network connectivity ==="
+    log "Resolving latest stage3"
+    curl -fsSL -o "$work/index.txt" "$STAGE3_BASE/$STAGE3_INDEX"
+    gpg --batch --verify "$work/index.txt" 2>/dev/null \
+        || die "Signature check of the stage3 index failed."
+    local file
+    file="$(grep -Eo 'stage3-amd64-desktop-openrc-[0-9TZ]+\.tar\.xz' "$work/index.txt" | head -n1)"
+    [[ -n "$file" ]] || die "Could not determine the latest stage3 file name."
 
-    ping -c 3 distfiles.gentoo.org >/dev/null 2>&1 || { echo "❌ Network connectivity failed"; exit 1; }
+    log "Downloading $file"
+    curl -fSL --retry 3 -o "$work/$file" "$STAGE3_BASE/$file"
+    curl -fsSL --retry 3 -o "$work/$file.asc" "$STAGE3_BASE/$file.asc"
 
-    echo "=== Downloading Stage3 ==="
-      if [ -d "$MNT/etc/portage" ]; then
-        echo "Stage3 already extracted, skipping"
-        return
-    fi
-    cd "$MNT"
+    log "Verifying GPG signature"
+    gpg --batch --verify "$work/$file.asc" "$work/$file" \
+        || die "GPG verification of $file FAILED. Do not continue."
 
-    LATEST_FILE=$(curl -s "${STAGE3_BASE}/latest-stage3-amd64-desktop-openrc.txt" | \
-        grep -E 'stage3-amd64.*\.tar\.xz' | awk '{print $1}')
+    log "Extracting stage3 into $MNT"
+    tar xpf "$work/$file" --xattrs-include='*.*' --numeric-owner -C "$MNT"
 
-    if [ -z "$LATEST_FILE" ]; then
-        echo "Failed to resolve stage3 file"
-        exit 1
-    fi
- 
-    FILE="${LATEST_FILE}"
-
-    wget "$STAGE3_BASE/$FILE"
-    wget "$STAGE3_BASE/$FILE.asc"
-    wget "$STAGE3_BASE/$FILE.DIGESTS"
-
-    echo "=== Verifying ==="
-    gpg --import /usr/share/openpgp-keys/gentoo-release.asc
-    gpg --verify "$FILE.asc" "$FILE" || { echo "GPG verification failed"; exit 1; }
-
-
-    echo "=== Extracting ==="
-    tar xpvf "$FILE" --xattrs-include='*.*' --numeric-owner
+    rm -rf "$work"
+    unset GNUPGHOME
 }
 
-configure_system() {
-    echo "=== Configuring system ==="
+# ------------------------------------------------------------------------------
+# Hardware detection (host side; results are passed into the chroot)
+# ------------------------------------------------------------------------------
+detect_video_cards() {
+    # Match display-class PCI devices (0x0300 VGA, 0x0302 3D, 0x0380 other) by vendor ID.
+    local cards=() dev class vendor
+    for dev in /sys/bus/pci/devices/*; do
+        [[ -r "$dev/class" ]] || continue
+        class="$(cat "$dev/class")"
+        [[ "$class" == 0x0300* || "$class" == 0x0302* || "$class" == 0x0380* ]] || continue
+        vendor="$(cat "$dev/vendor")"
+        case "$vendor" in
+            0x8086) cards+=("intel") ;;
+            0x1002) cards+=("amdgpu" "radeonsi") ;;
+            0x10de) cards+=("nvidia") ;;
+            0x1af4) cards+=("virgl") ;;      # virtio-gpu (QEMU/KVM)
+            0x1b36) cards+=("qxl") ;;        # QXL (QEMU/SPICE)
+            0x15ad) cards+=("vmware") ;;     # VMware SVGA
+            *) warn "Unknown display device vendor $vendor at $dev" ;;
+        esac
+    done
+    # de-duplicate, keep order
+    printf '%s\n' "${cards[@]}" | awk 'NF && !seen[$0]++' | paste -sd' ' -
+}
 
-    cat <<EOF > "$MNT/etc/portage/make.conf"
-CC="clang"
-CXX="clang++"
-AR="llvm-ar"
-NM="llvm-nm"
-RANLIB="llvm-ranlib"
-COMMON_FLAGS="-O2 -march=native -mtune=native"
+detect_cpu_vendor() {
+    if grep -q 'GenuineIntel' /proc/cpuinfo; then echo intel
+    elif grep -q 'AuthenticAMD' /proc/cpuinfo; then echo amd
+    else echo unknown
+    fi
+}
+
+detect_binhost_level() {
+    # Use x86-64-v3 binary packages if the CPU supports that level.
+    local ldso
+    for ldso in /lib64/ld-linux-x86-64.so.2 /lib/ld-linux-x86-64.so.2; do
+        if [[ -x "$ldso" ]] && "$ldso" --help 2>/dev/null | grep -q 'x86-64-v3 (supported'; then
+            echo "x86-64-v3"; return
+        fi
+    done
+    echo "x86-64"
+}
+
+# ------------------------------------------------------------------------------
+# Portage configuration (make.conf)
+# ------------------------------------------------------------------------------
+configure_portage() {
+    local threads ram_gib jobs emerge_jobs
+    threads="$(nproc)"
+    ram_gib=$(( $(awk '/MemTotal/{print $2}' /proc/meminfo) / 1024 / 1024 ))
+    # ~2 GiB per compile job keeps big C++ builds (LLVM, Qt, browsers) from running out of memory
+    jobs=$(( ram_gib / 2 ))
+    (( jobs < 1 )) && jobs=1
+    (( jobs > threads )) && jobs=$threads
+    emerge_jobs=1
+    (( threads >= 8 && ram_gib >= 16 )) && emerge_jobs=2
+
+    local video_cards
+    video_cards="$(detect_video_cards)"
+    log "Detected VIDEO_CARDS: ${video_cards:-<none>}"
+    log "MAKEOPTS: -j${jobs} -l${threads}  (threads=${threads}, RAM=${ram_gib} GiB)"
+
+    local features="parallel-fetch"
+    if [[ "$UGI_BUILD" == "hybrid" ]]; then
+        features="$features getbinpkg binpkg-request-signature"
+    fi
+
+    cat > "$MNT/etc/portage/make.conf" <<EOF
+# Generated by Ultimate Gentoo Installer
+# Compiler: GCC (Gentoo default). Locally built packages are tuned for this CPU.
+COMMON_FLAGS="-O2 -pipe -march=native"
 CFLAGS="\${COMMON_FLAGS}"
 CXXFLAGS="\${COMMON_FLAGS}"
-MAKEOPTS="-j$(nproc) -l$(nproc)"
+FCFLAGS="\${COMMON_FLAGS}"
+FFLAGS="\${COMMON_FLAGS}"
+RUSTFLAGS="\${RUSTFLAGS} -C target-cpu=native"
+
+# Parallelism sized from CPU threads and RAM (about 2 GiB per job)
+MAKEOPTS="-j${jobs} -l${threads}"
+EMERGE_DEFAULT_OPTS="--jobs=${emerge_jobs} --load-average=${threads} --with-bdeps=y"
+
+FEATURES="${features}"
+BINPKG_FORMAT="gpkg"
+
+ACCEPT_LICENSE="-* @FREE @BINARY-REDISTRIBUTABLE"
 GRUB_PLATFORMS="efi-64"
-FEATURES="ccache buildpkg parallel-fetch parallel-install compressdebug splitdebug"
-PKGDIR="/var/cache/binpkgs"
-CCACHE_DIR="/var/tmp/ccache"
-CCACHE_SIZE="50G"
-CCACHE_SLOPPINESS="include_file_mtime,include_file_ctime,time_macros,file_macro,pch_defines"
-CCACHE_COMPRESS="true"
-CCACHE_COMPRESS_LEVEL="3"
-BINPKG_COMPRESS="zstd"
-BINPKG_COMPRESS_FLAGS="-6 -T0"
-PORTAGE_COMPRESS="zstd"
-PORTAGE_COMPRESS_FLAGS="-6 -T0"
-PORTAGE_TMPDIR="/var/tmp/portage"
-USE="cryptsetup btrfs dist-kernel networkmanager X wayland dbus elogind pulseaudio qt5 qt5widgets"
+VIDEO_CARDS="${video_cards}"
+INPUT_DEVICES="libinput"
+
+USE="dist-kernel cryptsetup btrfs networkmanager apparmor"
+
+LC_MESSAGES=C.utf8
 EOF
+
+    if [[ "$UGI_BUILD" == "hybrid" ]]; then
+        local level
+        level="$(detect_binhost_level)"
+        log "Binary packages: official Gentoo binhost ($level)"
+        mkdir -p "$MNT/etc/portage/binrepos.conf"
+        cat > "$MNT/etc/portage/binrepos.conf/gentoobinhost.conf" <<EOF
+# Generated by Ultimate Gentoo Installer
+[gentoobinhost]
+priority = 9999
+sync-uri = ${BINHOST_BASE}/${level}/
+EOF
+    fi
 }
 
+# ------------------------------------------------------------------------------
+# Chroot
+# ------------------------------------------------------------------------------
 prepare_chroot() {
-    cp /etc/resolv.conf "$MNT/etc/"
-
-    mount --types proc /proc "$MNT/proc"
-    mount --rbind /sys "$MNT/sys"
-    mount --make-rslave "$MNT/sys"
-    mount --rbind /dev "$MNT/dev"
-    mount --make-rslave "$MNT/dev"
+    cp -L /etc/resolv.conf "$MNT/etc/resolv.conf"
+    mountpoint -q "$MNT/proc" || mount --types proc /proc "$MNT/proc"
+    mountpoint -q "$MNT/sys"  || { mount --rbind /sys "$MNT/sys"; mount --make-rslave "$MNT/sys"; }
+    mountpoint -q "$MNT/dev"  || { mount --rbind /dev "$MNT/dev"; mount --make-rslave "$MNT/dev"; }
+    mountpoint -q "$MNT/run"  || { mount --bind /run "$MNT/run"; mount --make-slave "$MNT/run"; }
 }
 
-enter_chroot() {
-    if [ -f "$MNT/.chroot_done" ]; then
-        echo "Chroot setup already complete"
-        return
-    fi
-    EFI_UUID=$(blkid -s UUID -o value "$EFI_PART")
-    CRYPT_UUID=$(blkid -s UUID -o value "$CRYPT_PART")
-    PARAMS="crypt_root=UUID=$CRYPT_UUID root=/dev/mapper/root apparmor=1 security=apparmor lsm=landlock,bpf,apparmor"
-    DEFAULT_FLAGS="quiet slab_nomerge init_on_alloc=1 init_on_free=1 page_alloc.shuffle=1 pti=on randomize_kstack_offset=on vsyscall=none"
-
-    chroot "$MNT" /bin/bash <<CHROOT
-set -euxo pipefail
-TIMEZONE="$TIMEZONE"
-LOCALE="$LOCALE"
-HOSTNAME="$HOSTNAME"
-PARAMS="$PARAMS"
-DEFAULT_FLAGS="$DEFAULT_FLAGS"
-
-
-echo "=== SYSTEM SETUP: Portage Sync ==="
-emerge-webrsync
-
-
-echo "=== SYSTEM SETUP: Portage Configuration ==="
-
-
-echo "--- Cache directory ---"
-mkdir -p /var/cache/binpkgs
-chattr +C /var/cache/binpkgs
-chattr +C /var/tmp/portage
-chattr +C /var/tmp/ccache
-chattr +C /var/lib/libvirt/images
-
-echo "--- CPU flags ---"
-emerge --oneshot app-portage/cpuid2cpuflags
-echo "*/* $(cpuid2cpuflags)" > /etc/portage/package.use/00cpu-flags
-
-echo "--- installkernel config ---"
-cat <<EOF > /etc/portage/package.use/installkernel
-sys-kernel/installkernel grub ugrd -dracut -systemd -systemd-boot
-EOF
-
-echo "--- Mirrors ---"
-emerge --oneshot app-portage/mirrorselect
-mirrorselect -s 5 -b10 -o  >> /etc/portage/make.conf
-
-echo "--- Repos config ---"
-mkdir -p /etc/portage/repos.conf
-cp /usr/share/portage/config/repos.conf \
-   /etc/portage/repos.conf/gentoo.conf
-
-echo "--- Profile selection ---"
-eselect profile set default/linux/amd64/23.0/desktop
-
-echo "sys-kernel/linux-firmware @BINARY-REDISTRIBUTABLE" | tee -a /etc/portage/package.license
-# =========================
-
-
-echo "=== PACKAGE INSTALL: Core System ==="
-emerge sys-kernel/installkernel sys-fs/cryptsetup \
-       sys-fs/btrfs-progs sys-boot/grub linux-firmware \
-       app-eselect/eselect-repository app-portage/gentoolkit
-
-echo "--- CPU microcode ---"
-if grep -qi intel /proc/cpuinfo; then
-    echo "sys-firmware/intel-microcode intel-ucode" | tee -a /etc/portage/package.license
-    emerge sys-firmware/intel-microcode
-elif grep -qi amd /proc/cpuinfo; then
-    emerge sys-firmware/amd-ucode
-fi
-
-echo "--- GPU drivers ---"
-
-if lspci | grep -qi nvidia; then
-    echo "NVIDIA GPU detected"
-    echo 'VIDEO_CARDS="nvidia"' >> /etc/portage/make.conf
-
-    cat <<EOF > /etc/portage/package.use/nvidia
-*/* VIDEO_CARDS: -* nvidia
-*/* nvidia vdpau nvenc
-x11-drivers/nvidia-drivers persistenced -kernel-open
-EOF
-
-    echo "*/* dist-kernel" >> /etc/portage/package.use/00-dist-kernel
-
-    emerge x11-drivers/nvidia-drivers || { echo "Error installing NVIDIA drivers"; exit 1; }
-
-    rc-update add nvidia-persistenced default || true
-
-elif lspci | grep -qi amd; then
-    echo "AMD GPU Detected"
-    echo 'VIDEO_CARDS="amdgpu"' >> /etc/portage/make.conf
-    cat <<EOF > /etc/portage/package.use/00video
-*/* VIDEO_CARDS: -* amdgpu radeonsi
-EOF
-
-elif lspci | grep -qi QXL; then
-    # echo "QEMU detected. Configuring Xorg..."
-    echo "*/* VIDEO_CARDS: qxl" >> /etc/portage/package.use/xorg
-    echo "*/* INPUT_DEVICES: libinput" >> /etc/portage/package.use/xorg
-    emerge x11-base/xorg-server
-else
-    echo "No video card found. Skipping."
-fi
-
-# =========================
-
-echo "=== SYSTEM CONFIG: Locale & Time ==="
-
-echo "--- Timezone ---"
-ln -sf /usr/share/zoneinfo/$TIMEZONE /etc/localtime
-
-echo "--- Locale ---"
-echo "$LOCALE UTF-8" >> /etc/locale.gen
-locale-gen
-
-env-update
-set +u
-source /etc/profile
-set -u
-
-# =========================
-
-echo "=== SYSTEM CONFIG: Filesystems ==="
-
-echo "--- fstab ---"
-cat <<EOF > /etc/fstab
-/dev/mapper/root / btrfs subvol=@,compress=zstd,noatime 0 1
-/dev/mapper/root /home btrfs subvol=@home,compress=zstd,noatime,nodev,nosuid 0 2
-/dev/mapper/root /var/log btrfs subvol=@var_log,compress=zstd,noatime,nodev,nosuid 0 2
-/dev/mapper/root /var/cache btrfs subvol=@var_cache,compress=zstd,noatime,nodev,nosuid 0 2
-/dev/mapper/root /var/cache/distfiles btrfs subvol=@distfiles,compress=zstd,noatime,nodev,nosuid 0 2
-/dev/mapper/root /var/tmp/ccache btrfs subvol=@ccache,compress=zstd,noatime,nodev,nosuid 0 2
-/dev/mapper/root /var/lib/libvirt/images btrfs subvol=@libvirt,compress=zstd,noatime,nodev,nosuid 0 2
-tmpfs /var/tmp/portage tmpfs rw,nosuid,nodev,noatime,size=27G,mode=1777 0 0
-UUID=$EFI_UUID /efi vfat defaults 0 2
-EOF
-
-echo "--- crypttab ---"
-echo "root UUID=$CRYPT_UUID none luks" > /etc/crypttab
-
-# =========================
-
-echo "=== SYSTEM CONFIG: Host Identity ==="
-
-echo "--- Hostname ---"
-echo "$HOSTNAME" > /etc/hostname
-
-echo "--- Hosts file ---"
-cat <<EOF > /etc/hosts
-127.0.0.1 localhost
-127.0.1.1 $HOSTNAME
-EOF
-
-# =========================
-
-echo "=== KERNEL & BOOTLOADER ==="
-
-echo "--- Kernel install ---"
-emerge sys-kernel/gentoo-kernel-bin
-
-echo "--- GRUB configuration ---"
-
-if grep -q '^GRUB_CMDLINE_LINUX=' /etc/default/grub; then
-    sed -i "s|^GRUB_CMDLINE_LINUX=\"|GRUB_CMDLINE_LINUX=\"${PARAMS} |" /etc/default/grub
-else
-    echo "GRUB_CMDLINE_LINUX=\"${PARAMS}\"" >> /etc/default/grub
-fi
-
-if grep -q '^GRUB_CMDLINE_LINUX_DEFAULT=' /etc/default/grub; then
-    sed -i "s|^GRUB_CMDLINE_LINUX_DEFAULT=.*|GRUB_CMDLINE_LINUX_DEFAULT=\"${DEFAULT_FLAGS}\"|" /etc/default/grub
-else
-    echo "GRUB_CMDLINE_LINUX_DEFAULT=\"${DEFAULT_FLAGS}\"" >> /etc/default/grub
-fi
-
-grep -q '^GRUB_ENABLE_CRYPTODISK=y' /etc/default/grub || \
-echo 'GRUB_ENABLE_CRYPTODISK=y' >> /etc/default/grub
-
-echo "--- Installing GRUB ---"
-grub-install --target=x86_64-efi --efi-directory=/efi --bootloader-id=gentoo
-grub-mkconfig -o /boot/grub/grub.cfg
-
-# =========================
-
-echo "=== SERVICES & SECURITY ==="
-
-echo "net-misc/networkmanager iwd -wpa_supplicant" > /etc/portage/package.use/networkmanager
-
-echo "--- Install Required Apps and Services ---"
-
-cat <<EOF > /etc/NetworkManager/conf.d/99-wifi-backend.conf
-[main]
-plugins=keyfile
-
-[device]
-wifi.backend=iwd
-wifi.scan-rand-mac-address=yes
-
-[connection]
-wifi.cloned-mac-address=stable
-ethernet.cloned-mac-address=stable
-EOF
-
-rc-update add NetworkManager default
-rc-update add cronie default
-rc-update add chronyd default
-rc-update add apparmor default
-rc-update add ufw default
-rc-update add zram-init default
-
-
-ufw default deny incoming
-ufw default allow outgoing
-ufw enable
-
-cat <<EOF > /etc/conf.d/zram-init
-compression="zstd"
-zram_size="ram / 2"
-zram_devices=1
-swap_priority=100
-EOF
-
-snapper -c root create-config /
-chmod 750 /.snapshots
-chown :root /.snapshots
-sed -i '
-s/^TIMELINE_CREATE=.*/TIMELINE_CREATE="yes"/
-s/^TIMELINE_CLEANUP=.*/TIMELINE_CLEANUP="yes"/
-s/^NUMBER_CLEANUP=.*/NUMBER_CLEANUP="yes"/
-s/^TIMELINE_LIMIT_HOURLY=.*/TIMELINE_LIMIT_HOURLY="5"/
-s/^TIMELINE_LIMIT_DAILY=.*/TIMELINE_LIMIT_DAILY="7"/
-s/^TIMELINE_LIMIT_WEEKLY=.*/TIMELINE_LIMIT_WEEKLY="4"/
-s/^TIMELINE_LIMIT_MONTHLY=.*/TIMELINE_LIMIT_MONTHLY="3"/
-s/^NUMBER_LIMIT=.*/NUMBER_LIMIT="10"/
-s/^NUMBER_LIMIT_IMPORTANT=.*/NUMBER_LIMIT_IMPORTANT="5"/
-s/^EMPTY_PRE_POST_CLEANUP=.*/EMPTY_PRE_POST_CLEANUP="yes"/
-' /etc/snapper/configs/root
-
-cat <<'EOF' > /etc/portage/bashrc
-#!/bin/bash
-
-SNAPPER_CONFIG="root"
-PAIR_FILE="/tmp/snapper_pre_id"
-
-if [[ "$EBUILD_PHASE" == "preinst" ]]; then
-    snapper -c "$SNAPPER_CONFIG" create \
-        --type pre \
-        --print-number \
-        --description "pre-emerge ${CATEGORY}/${PF}" \
-        > "$PAIR_FILE"
-fi
-
-if [[ "$EBUILD_PHASE" == "postinst" ]]; then
-    if [[ -f "$PAIR_FILE" ]]; then
-        PRE_NUM=$(cat "$PAIR_FILE")
-        snapper -c "$SNAPPER_CONFIG" create \
-            --type post \
-            --pre-number "$PRE_NUM" \
-            --description "post-emerge ${CATEGORY}/${PF}"
-        rm -f "$PAIR_FILE"
-    fi
-fi
-EOF
-
-chmod +x /etc/portage/bashrc
-
-echo "--- Sysctl hardening ---"
-cat <<EOF > /etc/sysctl.d/99-hardening.conf
-kernel.kptr_restrict = 2
-kernel.dmesg_restrict = 1
-kernel.unprivileged_bpf_disabled = 1
-kernel.perf_event_paranoid = 3
-net.core.bpf_jit_harden = 2
-kernel.yama.ptrace_scope = 1
-net.ipv4.conf.all.rp_filter = 1
-net.ipv4.tcp_syncookies = 1
-fs.protected_fifos = 2
-fs.protected_regular = 2
-fs.protected_symlinks = 1
-fs.protected_hardlinks = 1
-fs.suid_dumpable = 0
-net.ipv4.conf.default.rp_filter = 1
-vm.swappiness=180
-kernel.panic = 10
-kernel.panic_on_oops = 1
-kernel.core_pattern = |/bin/false
-EOF
-
-
-
-echo "--- Sudo config ---"
-echo "%wheel ALL=(ALL) ALL" > /etc/sudoers.d/wheel
-chmod 440 /etc/sudoers.d/wheel
-echo "Defaults timestamp_timeout=5" >> /etc/sudoers
-
-echo "--- Password hashing ---"
-echo "ENCRYPT_METHOD YESCRYPT" >> /etc/login.defs
-
-# =========================
-
-echo "=== USER SETUP ==="
-
-echo "--- Root password ---"
-passwd
-
-echo "--- Create user ---"
-useradd -m -G users,wheel,audio,video -s /bin/bash user
-passwd user
-
-# =========================
-
-echo "=== FINAL CLEANUP ==="
-emerge --depclean || true
-rm -f /stage3-*.tar.*
-touch /.chroot_done
-
-CHROOT
-
+write_chroot_env() {
+    local efi_uuid crypt_uuid root_uuid cpu_vendor
+    efi_uuid="$(blkid -s UUID -o value "$EFI_PART")"
+    crypt_uuid="$(blkid -s UUID -o value "$CRYPT_PART")"
+    root_uuid="$(blkid -s UUID -o value "$MAPPER")"
+    cpu_vendor="$(detect_cpu_vendor)"
+
+    mkdir -p "$MNT/root/ugi"
+    install -m 0755 "$SCRIPT_DIR/chroot-setup.sh" "$MNT/root/ugi/chroot-setup.sh"
+    {
+        printf 'UGI_TIMEZONE=%q\n'     "$UGI_TIMEZONE"
+        printf 'UGI_LOCALE=%q\n'       "$UGI_LOCALE"
+        printf 'UGI_KEYMAP=%q\n'       "$UGI_KEYMAP"
+        printf 'UGI_HOSTNAME=%q\n'     "$UGI_HOSTNAME"
+        printf 'UGI_USER=%q\n'         "$UGI_USER"
+        printf 'UGI_BUILD=%q\n'        "$UGI_BUILD"
+        printf 'UGI_HARDENING=%q\n'    "$UGI_HARDENING"
+        printf 'UGI_LUKS_DISCARD=%q\n' "$UGI_LUKS_DISCARD"
+        printf 'EFI_UUID=%q\n'         "$efi_uuid"
+        printf 'CRYPT_UUID=%q\n'       "$crypt_uuid"
+        printf 'ROOT_UUID=%q\n'        "$root_uuid"
+        printf 'MAPPER_NAME=%q\n'      "$MAPPER_NAME"
+        printf 'CPU_VENDOR=%q\n'       "$cpu_vendor"
+        printf 'BTRFS_OPTS=%q\n'       "$BTRFS_OPTS"
+        printf 'STATE_DIR=%q\n'        "/$STATE_DIR_REL"
+    } > "$MNT/root/ugi/env"
+    chmod 600 "$MNT/root/ugi/env"
+}
+
+run_chroot_stage() {
+    write_chroot_env
+    log "Entering chroot"
+    chroot "$MNT" /usr/bin/env -i HOME=/root TERM="${TERM:-linux}" \
+        PATH=/usr/sbin:/usr/bin:/sbin:/bin \
+        /bin/bash /root/ugi/chroot-setup.sh
 }
 
 cleanup_mounts() {
-    echo "=== Cleaning up mounts ==="
-
-    # Unmount in reverse order (important)
-    mountpoint -q "$MNT/dev" && umount -l "$MNT/dev"
-    mountpoint -q "$MNT/sys" && umount -l "$MNT/sys"
-    mountpoint -q "$MNT/proc" && umount -l "$MNT/proc"
-
-    mountpoint -q "$MNT/efi" && umount "$MNT/efi"
-    mountpoint -q "$MNT/home" && umount "$MNT/home"
-    mountpoint -q "$MNT/var/log" && umount "$MNT/var/log"
-    mountpoint -q "$MNT/var/cache/distfiles" && umount "$MNT/var/cache/distfiles"
-    mountpoint -q "$MNT/var/cache" && umount "$MNT/var/cache"
-    mountpoint -q "$MNT/var/tmp/ccache" && umount "$MNT/var/tmp/ccache"
-    mountpoint -q "$MNT/var/tmp/portage" && umount "$MNT/var/tmp/portage"
-    mountpoint -q "$MNT/var/lib/libvirt/images" && umount "$MNT/var/lib/libvirt/images"
-
-    mountpoint -q "$MNT" && umount "$MNT"
-
-    # Close LUKS
-    if cryptsetup status root &>/dev/null; then
-        echo "=== Closing LUKS container ==="
-        cryptsetup close root
+    log "Unmounting target"
+    save_log
+    sync
+    umount -R "$MNT" 2>/dev/null || umount -Rl "$MNT" || true
+    if [[ -b "$MAPPER" ]]; then
+        cryptsetup close "$MAPPER_NAME" || warn "Could not close LUKS container"
     fi
-
-    echo "=== Done cleanup ==="
 }
 
-### ===== EXECUTION ===== ##
+# ------------------------------------------------------------------------------
+# Main
+# ------------------------------------------------------------------------------
+main() {
+    log "Ultimate Gentoo Installer (phase 0) - target: $TARGET_DISK"
+    [[ -n "$CONFIG_FILE" ]] && log "Using config: $CONFIG_FILE"
+    preflight
 
-run_step() {
-    local name="$1"
-    shift
-
-    if [ -f "$STATE_DIR/.step_$name" ]; then
-        echo "=== Skipping $name ==="
-        return
+    local resume=no
+    if discover_partitions && cryptsetup isLuks "$CRYPT_PART" 2>/dev/null; then
+        echo
+        warn "$TARGET_DISK already contains a LUKS partition ($CRYPT_PART)."
+        echo "  resume - unlock it and continue a previous installation"
+        echo "  wipe   - destroy everything and start over"
+        local answer
+        read -rp "Choice (resume/wipe): " answer
+        case "$answer" in
+            resume) resume=yes ;;
+            wipe)   resume=no ;;
+            *)      die "Aborted." ;;
+        esac
     fi
 
-    echo "=== Running $name ==="
+    if [[ "$resume" == "yes" ]]; then
+        open_luks
+        mount_filesystems
+        [[ -f "$MNT/$STATE_DIR_REL/install_stage3" ]] || warn "No progress found on the target; continuing from stage3."
+    else
+        partition_disk
+        setup_luks
+        setup_btrfs
+        mount_filesystems
+        mark_done disk_setup
+    fi
 
-    "$@"
+    run_step install_stage3 install_stage3
+    run_step configure_portage configure_portage
+    prepare_chroot
+    run_step chroot_stage run_chroot_stage
+    cleanup_mounts
 
-    touch "$STATE_DIR/.step_$name"
+    trap - ERR
+    echo
+    log "Installation finished. Remove the installation medium and reboot."
+    log "A copy of this log is in /var/log/ugi/install.log on the new system."
+    log "Tip: pick 'Gentoo snapshots' in the GRUB menu to boot an earlier snapshot."
 }
 
-run_step partition_disk partition_disk
-run_step setup_luks setup_luks
-run_step setup_btrfs setup_btrfs
-run_step mount_filesystems mount_filesystems
-run_step install_stage3 install_stage3
-run_step configure_system configure_system
-run_step prepare_chroot prepare_chroot
-run_step enter_chroot enter_chroot
-run_step cleanup_mounts cleanup_mounts
-echo "=== DONE! Reboot the machine and run the post install script after logging in. ==="
-
+main "$@"
