@@ -4,11 +4,39 @@ Automates a secure, optimized Gentoo installation: LUKS2-encrypted Btrfs with
 Snapper snapshots you can boot from GRUB, sensible hardening defaults, and
 hardware-aware compile settings.
 
-> **Status: Phase 0 (stabilize).** This branch fixes the bugs that stopped the
-> original script from completing and switches to the new boot design. It has
-> **not yet been tested end to end in a VM**. Try it in a virtual machine
-> before using it on real hardware. A Python rewrite with a guided menu is
-> planned next.
+> **Status: Phase 1 (Python rewrite).** The installer is now a Python program
+> (`ugi/`, standard library only). It installs the same system as the Phase 0
+> Bash scripts, which stay in the repo for reference until the Python version
+> has been tested. **Neither has been tested end to end in a VM yet.** Try it in
+> a virtual machine before using it on real hardware.
+
+## Quick start (Python installer)
+
+Requires official Gentoo install media booted in UEFI mode. Python 3.11+ is
+already on the media because Portage needs it.
+
+```bash
+git clone https://github.com/MetalSJ13/Ultimate-Gentoo-Installer.git
+cd Ultimate-Gentoo-Installer
+cp ugi.toml.example ugi.toml          # edit hostname, timezone, user, disk...
+./ugi.sh validate -c ugi.toml         # check the config
+./ugi.sh detect -c ugi.toml           # show detected hardware + make.conf
+./ugi.sh install -c ugi.toml --dry-run --script plan.sh   # review every command
+./ugi.sh install -c ugi.toml          # real install (WIPES the disk)
+```
+
+| Command | What it does |
+|---|---|
+| `install -c FILE [--disk DEV]` | Install. Re-run on the same disk and choose `resume` after a failure. |
+| `install --dry-run [--script F]` | Change nothing; write a shell script of every command and file the install would run or write. |
+| `install --yes` | Don't ask before wiping (unattended installs). Passphrase and passwords are still asked. |
+| `validate -c FILE` | Check a config file. |
+| `detect [-c FILE]` | Show detected hardware and the make.conf that would be written. |
+| `steps` | List the install steps. |
+| `config-example` | Print an example config. |
+
+Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
+(no root or real disk needed).
 
 ## What it sets up
 
@@ -39,7 +67,7 @@ hardware-aware compile settings.
 - Official Gentoo install media (minimal or LiveGUI), booted in **UEFI** mode.
 - x86-64 CPU, at least 40 GiB disk, working network.
 
-## Usage
+## Usage (Phase 0 Bash scripts, legacy)
 
 ```bash
 git clone https://github.com/MetalSJ13/Ultimate-Gentoo-Installer.git

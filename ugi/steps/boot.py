@@ -1,0 +1,113 @@
+"""fstab, initramfs, kernel, GPU drivers, snapper and GRUB with the snapshot menu.
+
+Boot design: GRUB and kernels live on the unencrypted ESP mounted at /boot.
+GRUB never touches the encrypted disk; the dracut initramfs asks for the
+passphrase and unlocks LUKS2 (argon2id). grub-btrfs adds a snapshot submenu.
+"""
+
+from __future__ import annotations
+
+from .. import render
+from ..context import BTRFS_OPTS, MAPPER_NAME, Context
+from ..log import LOG
+from . import disk
+
+
+def fstab(ctx: Context) -> None:
+    run, t = ctx.run, ctx.target
+    root_uuid = disk.uuid(ctx, ctx.mapper, "ROOT_UUID")
+    efi_uuid = disk.uuid(ctx, ctx.efi_part, "EFI_UUID")
+    crypt_uuid = disk.uuid(ctx, ctx.crypt_part, "CRYPT_UUID")
+    uid = run.output(["id", "-u", "portage"], chroot=True, placeholder="250")
+    gid = run.output(["id", "-g", "portage"], chroot=True, placeholder="250")
+    libvirt = ctx.cfg.disk.libvirt_subvol
+
+    run.write_file(t("/etc/fstab"), render.fstab(root_uuid, efi_uuid, BTRFS_OPTS, libvirt, uid, gid))
+    run.write_file(t("/etc/crypttab"), render.crypttab(MAPPER_NAME, crypt_uuid, ctx.cfg.disk.luks_discard))
+    if libvirt:
+        run.run(["chattr", "+C", str(t("/var/lib/libvirt/images"))], check=False)
+
+
+def dracut(ctx: Context) -> None:
+    ctx.run.write_file(ctx.target("/etc/dracut.conf.d/10-ugi.conf"), render.data_file("dracut.conf"))
+
+
+def microcode(ctx: Context) -> None:
+    if ctx.hw.cpu_vendor == "intel":
+        ctx.run.run(["emerge", "--noreplace", "sys-firmware/intel-microcode"], chroot=True)
+    elif ctx.hw.cpu_vendor == "amd":
+        LOG.info("AMD microcode comes from sys-kernel/linux-firmware (loaded early by dracut)")
+    else:
+        LOG.warning("Unknown CPU vendor; skipping microcode")
+
+
+def grub_defaults(ctx: Context) -> None:
+    crypt_uuid = disk.uuid(ctx, ctx.crypt_part, "CRYPT_UUID")
+    linux, default = render.kernel_cmdline(ctx.cfg, crypt_uuid)
+    grub = ctx.target("/etc/default/grub")
+    ctx.run.set_kv(grub, "GRUB_DISTRIBUTOR", "Gentoo")
+    ctx.run.set_kv(grub, "GRUB_CMDLINE_LINUX", linux)
+    ctx.run.set_kv(grub, "GRUB_CMDLINE_LINUX_DEFAULT", default)
+    ctx.run.set_kv(grub, "GRUB_TIMEOUT", "5")
+    # GRUB never unlocks the disk: kernels are on the unencrypted ESP.
+    ctx.run.run(["sed", "-i", "/^GRUB_ENABLE_CRYPTODISK=/d", str(grub)])
+
+
+def kernel(ctx: Context) -> None:
+    # installkernel[dracut,grub] builds the initramfs and refreshes grub.cfg.
+    ctx.run.run(["emerge", "--noreplace", "sys-kernel/gentoo-kernel-bin"], chroot=True)
+
+
+def gpu(ctx: Context) -> None:
+    if "nvidia" in ctx.hw.video_cards:
+        # Built against the installed kernel, so this must come after kernel().
+        ctx.run.run(["emerge", "--noreplace", "x11-drivers/nvidia-drivers"], chroot=True)
+    # Mesa/Xorg drivers for intel, amdgpu, virgl, qxl and vmware come with a
+    # desktop profile through VIDEO_CARDS.
+
+
+def snapper(ctx: Context) -> None:
+    """snapper wants to create /.snapshots itself. Replace that nested subvolume
+    with the top-level @snapshots subvolume, so snapshots are not part of @."""
+    run = ctx.run
+    run.run(["umount", "/.snapshots"], chroot=True, check=False)
+    run.run(["btrfs", "subvolume", "delete", "/.snapshots"], chroot=True, check=False)
+    run.run(["rmdir", "/.snapshots"], chroot=True, check=False)
+    run.run(["snapper", "--no-dbus", "-c", "root", "create-config", "/"], chroot=True)
+    run.run(["btrfs", "subvolume", "delete", "/.snapshots"], chroot=True)
+    run.run(["mkdir", "/.snapshots"], chroot=True)
+    run.run(["mount", "/.snapshots"], chroot=True)  # via fstab
+    run.run(["chmod", "750", "/.snapshots"], chroot=True)
+
+    cfg = ctx.target("/etc/snapper/configs/root")
+    for key, value in {
+        "ALLOW_GROUPS": "wheel",
+        "TIMELINE_CREATE": "yes",
+        "TIMELINE_CLEANUP": "yes",
+        "NUMBER_CLEANUP": "yes",
+        "NUMBER_LIMIT": "10",
+        "NUMBER_LIMIT_IMPORTANT": "5",
+        "TIMELINE_LIMIT_HOURLY": "5",
+        "TIMELINE_LIMIT_DAILY": "7",
+        "TIMELINE_LIMIT_WEEKLY": "4",
+        "TIMELINE_LIMIT_MONTHLY": "3",
+        "TIMELINE_LIMIT_YEARLY": "0",
+        "EMPTY_PRE_POST_CLEANUP": "yes",
+    }.items():
+        run.set_kv(cfg, key, value)
+
+    run.write_file(ctx.target("/usr/local/sbin/ugi-emerge"), render.data_file("ugi-emerge"), mode=0o755)
+
+
+def bootloader(ctx: Context) -> None:
+    run = ctx.run
+    gb = ctx.target("/etc/default/grub-btrfs/config")
+    if ctx.dry_run or gb.exists():
+        run.set_kv(gb, "GRUB_BTRFS_SUBMENUNAME", "Gentoo snapshots")
+    run.run(["grub-install", "--target=x86_64-efi", "--efi-directory=/boot", "--bootloader-id=gentoo"], chroot=True)
+    # Fallback path for firmware that ignores NVRAM boot entries
+    run.run(["grub-install", "--target=x86_64-efi", "--efi-directory=/boot", "--removable"], chroot=True)
+    # A first snapshot, so the snapshot menu is never empty
+    run.run(["snapper", "--no-dbus", "-c", "root", "create", "--description", "Fresh install",
+             "--userdata", "important=yes"], chroot=True)
+    run.run(["grub-mkconfig", "-o", "/boot/grub/grub.cfg"], chroot=True)

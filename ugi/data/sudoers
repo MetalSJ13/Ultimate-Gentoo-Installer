@@ -1,0 +1,3 @@
+# Ultimate Gentoo Installer
+%wheel ALL=(ALL:ALL) ALL
+Defaults timestamp_timeout=5
