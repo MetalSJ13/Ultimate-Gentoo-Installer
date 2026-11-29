@@ -89,6 +89,16 @@ class DryRunTests(unittest.TestCase):
         self.assertNotIn("@world", text)
         self.assertIn("app-admin/sudo", text)
 
+    def test_sudoers_dir_created_before_rule(self):
+        ctx = dry_ctx()
+        install(ctx)
+        lines = ctx.run.transcript
+        mkdir = index_of(lines, "in_chroot install -d -m 0750 /etc/sudoers.d")
+        check = index_of(lines, "in_chroot visudo -cf /root/ugi-sudoers.tmp")
+        place = index_of(lines, "in_chroot install -m 0440 /root/ugi-sudoers.tmp /etc/sudoers.d/10-ugi")
+        self.assertLess(mkdir, check)
+        self.assertLess(check, place)
+
     def test_hardened_and_discard(self):
         ctx = dry_ctx(security__hardening="hardened", disk__luks_discard=True)
         install(ctx)

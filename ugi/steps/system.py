@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
+
 from .. import render
 from ..config import USERNAME_RE
 from ..context import Context
+from ..errors import UgiError
 from ..log import LOG
 
 SERVICES = [
@@ -18,6 +21,7 @@ SERVICES = [
     ("grub-btrfsd", "default"),
     ("nvidia-persistenced", "default"),
 ]
+INCLUDEDIR_RE = re.compile(r"^[@#]includedir\s+/etc/sudoers\.d\s*$", re.MULTILINE)
 USER_GROUPS = ["users", "wheel", "audio", "video", "input", "usb"]
 
 
@@ -55,8 +59,26 @@ def sysctl(ctx: Context) -> None:
 
 
 def sudo(ctx: Context) -> None:
-    ctx.run.write_file(ctx.target("/etc/sudoers.d/10-ugi"), render.data_file("sudoers"), mode=0o440)
-    ctx.run.run(["visudo", "-cf", "/etc/sudoers.d/10-ugi"], chroot=True)
+    """sudo does not always create /etc/sudoers.d (seen with sudo 1.9.17_p2-r1),
+    so create it and make sure /etc/sudoers reads it."""
+    run, t = ctx.run, ctx.target
+    sudoers = t("/etc/sudoers")
+    if not ctx.dry_run:
+        if not sudoers.is_file():
+            raise UgiError("/etc/sudoers is missing; app-admin/sudo did not install correctly.")
+        if not INCLUDEDIR_RE.search(sudoers.read_text(errors="replace")):
+            run.ensure_line(sudoers, "@includedir /etc/sudoers.d")
+    else:
+        run.comment("(adds '@includedir /etc/sudoers.d' to /etc/sudoers if it is missing)")
+    run.run(["install", "-d", "-m", "0750", "/etc/sudoers.d"], chroot=True)
+
+    # Validate before installing, so a broken file can never lock out sudo.
+    staged = "/root/ugi-sudoers.tmp"
+    run.write_file(t(staged), render.data_file("sudoers"), mode=0o440)
+    run.run(["visudo", "-cf", staged], chroot=True)
+    run.run(["install", "-m", "0440", staged, "/etc/sudoers.d/10-ugi"], chroot=True)
+    run.run(["rm", "-f", staged], chroot=True)
+    run.run(["visudo", "-c"], chroot=True)
 
 
 def services(ctx: Context) -> None:
