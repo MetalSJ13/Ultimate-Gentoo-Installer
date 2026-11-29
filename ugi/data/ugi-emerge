@@ -1,0 +1,12 @@
+#!/bin/bash
+# Ultimate Gentoo Installer: run emerge between a snapper pre/post snapshot pair
+# and refresh the GRUB snapshot menu.
+desc="emerge $*"
+pre="$(snapper --no-dbus -c root create --type pre --print-number --cleanup-algorithm number --description "${desc:0:120}")"
+emerge "$@"
+rc=$?
+snapper --no-dbus -c root create --type post --pre-number "$pre" --cleanup-algorithm number --description "${desc:0:120}"
+if ! pgrep -x grub-btrfsd >/dev/null; then
+    grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1 || echo "warning: grub-mkconfig failed" >&2
+fi
+exit $rc

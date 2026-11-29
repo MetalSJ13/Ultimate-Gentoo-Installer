@@ -1,0 +1,168 @@
+"""Installer configuration: a TOML file, loaded into dataclasses and validated.
+
+The guided menu (planned) will only *write* this file; the installer only
+*reads* it. Interactive and unattended installs take the same path.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from .errors import UgiError
+
+BUILD_MODES = ("hybrid", "source")
+HARDENING_LEVELS = ("baseline", "hardened")
+
+HOSTNAME_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
+USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
+TIMEZONE_RE = re.compile(r"^[A-Za-z0-9_+\-]+(/[A-Za-z0-9_+\-]+)*$")
+LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(_[A-Z]{2})?(@[a-z]+)?\.[A-Za-z0-9-]+$")
+
+
+@dataclass
+class SystemConfig:
+    hostname: str = "gentoo"
+    timezone: str = "America/New_York"
+    locale: str = "en_US.UTF-8"
+    keymap: str = "us"
+
+
+@dataclass
+class UserConfig:
+    name: str = ""  # empty: ask during the install
+
+
+@dataclass
+class DiskConfig:
+    device: str = ""  # e.g. /dev/nvme0n1; may also be given on the command line
+    esp_size_mib: int = 1024
+    luks_discard: bool = False
+    libvirt_subvol: bool = True
+
+
+@dataclass
+class BuildConfig:
+    mode: str = "hybrid"
+
+
+@dataclass
+class SecurityConfig:
+    hardening: str = "baseline"
+
+
+@dataclass
+class Config:
+    system: SystemConfig = field(default_factory=SystemConfig)
+    user: UserConfig = field(default_factory=UserConfig)
+    disk: DiskConfig = field(default_factory=DiskConfig)
+    build: BuildConfig = field(default_factory=BuildConfig)
+    security: SecurityConfig = field(default_factory=SecurityConfig)
+
+    def validate(self) -> list[str]:
+        errors: list[str] = []
+        s, u, d, b, sec = self.system, self.user, self.disk, self.build, self.security
+        if not HOSTNAME_RE.match(s.hostname):
+            errors.append(f"system.hostname: invalid hostname {s.hostname!r}")
+        if not TIMEZONE_RE.match(s.timezone) or ".." in s.timezone:
+            errors.append(f"system.timezone: invalid timezone {s.timezone!r} (e.g. 'Europe/Berlin')")
+        if not LOCALE_RE.match(s.locale):
+            errors.append(f"system.locale: invalid locale {s.locale!r} (e.g. 'en_US.UTF-8')")
+        if not re.match(r"^[A-Za-z0-9_.-]+$", s.keymap):
+            errors.append(f"system.keymap: invalid keymap {s.keymap!r}")
+        if u.name and not USERNAME_RE.match(u.name):
+            errors.append(f"user.name: invalid user name {u.name!r} (lowercase letters, digits, _ and -)")
+        if u.name == "root":
+            errors.append("user.name: 'root' cannot be used as the user account")
+        if d.device and not d.device.startswith("/dev/"):
+            errors.append(f"disk.device: {d.device!r} must be a /dev path")
+        if not 512 <= d.esp_size_mib <= 8192:
+            errors.append("disk.esp_size_mib: must be between 512 and 8192")
+        if b.mode not in BUILD_MODES:
+            errors.append(f"build.mode: must be one of {', '.join(BUILD_MODES)}")
+        if sec.hardening not in HARDENING_LEVELS:
+            errors.append(f"security.hardening: must be one of {', '.join(HARDENING_LEVELS)}")
+        return errors
+
+
+def _build(cls: type, data: dict[str, Any], where: str) -> Any:
+    if not isinstance(data, dict):
+        raise UgiError(f"[{where}] must be a table")
+    known = {f.name: f for f in dataclasses.fields(cls)}
+    unknown = set(data) - set(known)
+    if unknown:
+        raise UgiError(f"Unknown setting(s) in [{where}]: {', '.join(sorted(unknown))}")
+    kwargs: dict[str, Any] = {}
+    for name, value in data.items():
+        f = known[name]
+        default = f.default_factory() if f.default_factory is not dataclasses.MISSING else f.default
+        if dataclasses.is_dataclass(default):
+            kwargs[name] = _build(type(default), value, f"{where}.{name}" if where else name)
+            continue
+        expected = type(default)
+        if expected is int and isinstance(value, bool):
+            raise UgiError(f"{where}.{name}: expected a number, got {value!r}")
+        if not isinstance(value, expected):
+            raise UgiError(f"{where}.{name}: expected {expected.__name__}, got {type(value).__name__}")
+        kwargs[name] = value
+    return cls(**kwargs)
+
+
+def from_dict(data: dict[str, Any]) -> Config:
+    cfg = Config()
+    known = {f.name for f in dataclasses.fields(Config)}
+    unknown = set(data) - known
+    if unknown:
+        raise UgiError(f"Unknown section(s): {', '.join(sorted(unknown))}")
+    for name, value in data.items():
+        section_cls = type(getattr(cfg, name))
+        setattr(cfg, name, _build(section_cls, value, name))
+    return cfg
+
+
+def load(path: Path) -> Config:
+    try:
+        with open(path, "rb") as fh:
+            data = tomllib.load(fh)
+    except FileNotFoundError:
+        raise UgiError(f"Config file not found: {path}") from None
+    except tomllib.TOMLDecodeError as exc:
+        raise UgiError(f"{path}: invalid TOML: {exc}") from None
+    return from_dict(data)
+
+
+EXAMPLE = """\
+# Ultimate Gentoo Installer configuration (TOML).
+# Every setting is optional; the values shown are the defaults.
+
+[system]
+hostname = "gentoo"
+timezone = "America/New_York"   # see /usr/share/zoneinfo
+locale   = "en_US.UTF-8"
+keymap   = "us"                 # console keymap
+
+[user]
+name = ""                       # empty = ask during the install
+
+[disk]
+device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
+esp_size_mib = 1024             # holds GRUB, kernels and initramfs
+luks_discard = false            # true = pass SSD TRIM through LUKS (faster SSD,
+                                # reveals which blocks are in use)
+libvirt_subvol = true           # separate no-CoW subvolume for VM images
+
+[build]
+# "hybrid": official Gentoo binary packages when they match your USE flags,
+#           everything else compiled locally with -march=native (recommended)
+# "source": compile everything locally
+mode = "hybrid"
+
+[security]
+# "baseline": defaults that should not break a desktop
+# "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
+hardening = "baseline"
+"""

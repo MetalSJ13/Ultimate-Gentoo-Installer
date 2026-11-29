@@ -1,0 +1,29 @@
+# Ultimate Gentoo Installer configuration (TOML).
+# Every setting is optional; the values shown are the defaults.
+
+[system]
+hostname = "gentoo"
+timezone = "America/New_York"   # see /usr/share/zoneinfo
+locale   = "en_US.UTF-8"
+keymap   = "us"                 # console keymap
+
+[user]
+name = ""                       # empty = ask during the install
+
+[disk]
+device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
+esp_size_mib = 1024             # holds GRUB, kernels and initramfs
+luks_discard = false            # true = pass SSD TRIM through LUKS (faster SSD,
+                                # reveals which blocks are in use)
+libvirt_subvol = true           # separate no-CoW subvolume for VM images
+
+[build]
+# "hybrid": official Gentoo binary packages when they match your USE flags,
+#           everything else compiled locally with -march=native (recommended)
+# "source": compile everything locally
+mode = "hybrid"
+
+[security]
+# "baseline": defaults that should not break a desktop
+# "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
+hardening = "baseline"
