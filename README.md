@@ -1,57 +1,83 @@
-# Ultimate-Gentoo-Installer
+# Ultimate Gentoo Installer
 
-# The Ultimate Gentoo Installer
+Automates a secure, optimized Gentoo installation: LUKS2-encrypted Btrfs with
+Snapper snapshots you can boot from GRUB, sensible hardening defaults, and
+hardware-aware compile settings.
 
-This repository contains a Gentoo Linux installation script designed to automate the setup of a secure, optimized, and Btrfs-based Gentoo system with LUKS encryption, Snapper snapshots, and common desktop services. This repo also includes a post-installation script that automatically installs the Desktop Environment of your choice. 
+> **Status: Phase 0 (stabilize).** This branch fixes the bugs that stopped the
+> original script from completing and switches to the new boot design. It has
+> **not yet been tested end to end in a VM**. Try it in a virtual machine
+> before using it on real hardware. A Python rewrite with a guided menu is
+> planned next.
 
-## Features
-- Auto-detects available graphics cards and installs the correct package.
-- Automatically downloads, verifies, and extracts the stage3 tarball.
-- Automatically logs each step in the install process so you can troubleshoot any errors that could occur.
-- Uses the Clang library and creates an optimized make.conf file for smoother compile time.
-- Uses optimized mounting options for Btrfs (ZSTD compression, noatime, SSD tweaks, etc.)
-- Configures kernel boot parameters, grub, sysctl and apparmor for better security.
-- Creates a hidden file that acts as a checkpoint for each step in the install process. That way, you install the rest of the system later.
+## What it sets up
 
+- **Disk:** whole-disk GPT: 1 GiB ESP (`/boot`) + LUKS2 (aes-xts, argon2id).
+- **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
+  `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
+- **Boot:** GRUB on the ESP, kernels unencrypted on `/boot`; the dracut
+  initramfs asks for the passphrase and unlocks the disk (one prompt).
+  **grub-btrfs** adds a "Gentoo snapshots" submenu so you can boot an earlier
+  snapshot if an update breaks the system.
+- **Snapshots:** Snapper timeline snapshots plus `ugi-emerge`, a wrapper that
+  takes one pre/post snapshot pair around each emerge run.
+- **Compiling:** GCC with `-O2 -pipe -march=native`; MAKEOPTS sized from CPU
+  threads *and* RAM (~2 GiB per job); hybrid mode uses Gentoo's official
+  binary packages (x86-64-v3 when the CPU supports it) and compiles the rest.
+- **Hardware:** detects GPUs by PCI class/vendor (Intel, AMD, NVIDIA, virtio,
+  QXL, VMware, hybrid laptops) and CPU microcode.
+- **Security (baseline):** AppArmor, `lsm=landlock,lockdown,yama,integrity,apparmor,bpf`,
+  sysctl hardening, ufw (deny incoming), iwd with MAC randomization,
+  sudo for `wheel`, zram swap. An opt-in **hardened** tier adds more.
+- **Resumable:** progress is stored on the target disk. If something fails, fix
+  it and re-run the script on the same disk; choose `resume` to continue.
+- **Logged:** `/tmp/ugi-install.log` on the live system, copied to
+  `/var/log/ugi/install.log` on the new system.
 
-## Prerequisites
+## Requirements
 
-Before running these scripts, ensure you have the following: 
-- Gentoo Linux Install Media (minimal or gui live image works). Ensure git is installed in your live image so you can clone this repo.
-- A UEFI capable system. 
-
-Additionally, be sure to change the following variables for your specific needs:
-DISK
-TIMEZONE
-LOCALE
-HOSTNAME
-
-The script contains comments that will tell you which values to change, so make sure to read through it.
+- Official Gentoo install media (minimal or LiveGUI), booted in **UEFI** mode.
+- x86-64 CPU, at least 40 GiB disk, working network.
 
 ## Usage
 
-1. Boot into the Gentoo live environment.
-2. Clone this repository or copy the script to the live environment.
-3. Assign execution permissions for both scripts (chmod +x)
-4. Run the command below as root: 
 ```bash
-./gentoo-auto.sh
+git clone https://github.com/MetalSJ13/Ultimate-Gentoo-Installer.git
+cd Ultimate-Gentoo-Installer
+cp ugi.conf.example ugi.conf     # optional: edit timezone, locale, user, ...
+lsblk                            # find your target disk
+./gentoo-auto.sh /dev/nvme0n1    # as root; THIS WIPES THE WHOLE DISK
 ```
 
-After the script is finished and you reboot into your new machine, run the post-desktop.sh script to install the Desktop Environment of your choice. 
+You will be asked to confirm the wipe, choose a disk passphrase, and set the
+root and user passwords. Everything else runs unattended.
 
+After rebooting, keep using `ugi-emerge` instead of `emerge` for updates if you
+want a snapshot pair around each update:
 
-## Supported Desktop Environments
+```bash
+sudo ugi-emerge -uDN @world
+```
 
-- KDE Plasma 
-- Mate 
-- XFCE 
-- LXQT  
-- Cinnamon 
+### Recovering from a bad update
 
-More Desktop Environments are planned to be added in the future.
+1. Reboot and choose **Gentoo snapshots** in the GRUB menu, then a snapshot
+   from before the problem.
+2. Once booted, restore it permanently with Snapper, or copy the files you need back.
 
+Snapshots are read-only. A system booted from one is for rescue, not daily use.
 
-## Contributions
+## Desktop environments
 
-If you come across any bugs and want to contribute to the project, feel free to send in a pull request.
+`post-desktop.sh` is the original desktop installer and **has not been
+updated yet**. It will be replaced by desktop profiles (KDE Plasma, Xfce, MATE,
+Sway, Hyprland) in a later phase.
+
+## Credits
+
+Several hardening settings were adapted from an external hardening guide;
+proper attribution will be added once the source is confirmed.
+
+## Contributing
+
+Bug reports and pull requests are welcome.
