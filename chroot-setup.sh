@@ -403,12 +403,22 @@ EOF
 }
 
 step_sudo() {
-    cat > /etc/sudoers.d/10-ugi <<'EOF'
-%wheel ALL=(ALL:ALL) ALL
-Defaults timestamp_timeout=5
-EOF
-    chmod 440 /etc/sudoers.d/10-ugi
-    visudo -cf /etc/sudoers.d/10-ugi
+    # sudo does not always create /etc/sudoers.d, so make sure it exists and
+    # that /etc/sudoers actually reads it.
+    [[ -f /etc/sudoers ]] || die "/etc/sudoers is missing; app-admin/sudo did not install correctly."
+    install -d -m 0750 /etc/sudoers.d
+    if ! grep -qE '^[@#]includedir[[:space:]]+/etc/sudoers\.d' /etc/sudoers; then
+        echo '@includedir /etc/sudoers.d' >> /etc/sudoers
+    fi
+
+    # Validate before installing, so a broken file can never lock out sudo.
+    local tmp
+    tmp="$(mktemp)"
+    printf '%s\n' '%wheel ALL=(ALL:ALL) ALL' 'Defaults timestamp_timeout=5' > "$tmp"
+    visudo -cf "$tmp"
+    install -m 0440 "$tmp" /etc/sudoers.d/10-ugi
+    rm -f "$tmp"
+    visudo -c
 }
 
 step_services() {
