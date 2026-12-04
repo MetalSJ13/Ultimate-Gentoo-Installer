@@ -1,0 +1,137 @@
+#!/bin/bash
+# Ultimate Gentoo Installer: make a Snapper snapshot the running system again.
+#
+#   ugi-rollback            list snapshots and ask which one to roll back to
+#   ugi-rollback N          roll back to snapshot N
+#   ugi-rollback --list     only list snapshots
+#
+# How it works: the current root subvolume @ is renamed to
+# @rollback-backup-<date> (nothing is deleted), and a new writable @ is
+# created from the chosen snapshot. Reboot to start the rolled-back system.
+# Works from the normal system and from a snapshot booted via GRUB.
+
+set -euo pipefail
+
+SNAPDIR="${UGI_SNAPSHOTS:-/.snapshots}"
+BOOTDIR="${UGI_BOOT:-/boot}"
+ASSUME_YES=no
+FORCE=no
+TARGET=""
+
+die()  { echo "ugi-rollback: $*" >&2; exit 1; }
+warn() { echo "WARNING: $*" >&2; }
+
+usage() {
+    sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
+    echo "Options: --yes (don't ask), --force (roll back even if no kernel matches)"
+    exit "${1:-0}"
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        -h|--help) usage 0 ;;
+        --list) LIST_ONLY=yes ;;
+        --yes) ASSUME_YES=yes ;;
+        --force) FORCE=yes ;;
+        [0-9]*) TARGET="$arg" ;;
+        *) usage 1 ;;
+    esac
+done
+
+[[ $EUID -eq 0 ]] || die "run as root (sudo ugi-rollback)"
+
+list_snapshots() {
+    snapper --no-dbus -c root list
+}
+
+if [[ "${LIST_ONLY:-no}" == yes ]]; then
+    list_snapshots
+    exit 0
+fi
+
+# The Btrfs device holding @ and @snapshots (e.g. /dev/mapper/root)
+src="$(findmnt -no SOURCE "$SNAPDIR" || true)"
+DEVICE="${src%%[*}"
+[[ -n "$DEVICE" ]] || die "$SNAPDIR is not mounted; cannot find the Btrfs device"
+
+if [[ -z "$TARGET" ]]; then
+    list_snapshots
+    echo
+    read -rp "Number of the snapshot to roll back to: " TARGET
+fi
+[[ "$TARGET" =~ ^[0-9]+$ ]] || die "'$TARGET' is not a snapshot number"
+(( TARGET > 0 )) || die "snapshot 0 is the current system, not a snapshot"
+
+SNAP="$SNAPDIR/$TARGET/snapshot"
+[[ -d "$SNAP" ]] || die "snapshot $TARGET does not exist ($SNAP)"
+DESC="$(sed -n 's:.*<description>\(.*\)</description>.*:\1:p' "$SNAPDIR/$TARGET/info.xml" 2>/dev/null | head -n1)"
+DATE="$(sed -n 's:.*<date>\(.*\)</date>.*:\1:p' "$SNAPDIR/$TARGET/info.xml" 2>/dev/null | head -n1)"
+
+# --- Kernel check --------------------------------------------------------------
+# /boot is not part of snapshots. An old snapshot may lack the modules for the
+# kernels now in /boot, and then drivers (network, GPU, ...) will not load.
+mapfile -t KERNELS < <(
+    for k in "$BOOTDIR"/vmlinuz-* "$BOOTDIR"/kernel-*; do
+        [[ -e "$k" ]] || continue
+        v="${k##*/}"; v="${v#vmlinuz-}"; v="${v#kernel-}"; v="${v%.old}"
+        echo "$v"
+    done | sort -uV
+)
+mapfile -t SNAP_MODULES < <(ls -1 "$SNAP/lib/modules" 2>/dev/null | sort -V)
+NEWEST=""
+(( ${#KERNELS[@]} > 0 )) && NEWEST="${KERNELS[-1]}"
+MATCHING=()
+for k in "${KERNELS[@]}"; do
+    for m in "${SNAP_MODULES[@]}"; do
+        [[ "$k" == "$m" ]] && MATCHING+=("$k")
+    done
+done
+
+echo "Roll back to snapshot $TARGET${DATE:+ ($DATE)}${DESC:+: $DESC}"
+echo "  Kernels in $BOOTDIR:        ${KERNELS[*]:-(none found)}"
+echo "  Modules in the snapshot: ${SNAP_MODULES[*]:-(none)}"
+
+if [[ ${#KERNELS[@]} -eq 0 ]]; then
+    warn "no kernels found in $BOOTDIR; is the ESP mounted?"
+elif [[ ${#MATCHING[@]} -eq 0 ]]; then
+    warn "none of the kernels in $BOOTDIR have modules in this snapshot."
+    warn "The rolled-back system would boot without drivers (no network, no GPU driver)."
+    [[ "$FORCE" == yes ]] || die "refusing without --force. Pick a newer snapshot, or reinstall the kernel after rolling back."
+elif [[ " ${MATCHING[*]} " != *" $NEWEST "* ]]; then
+    warn "the default (newest) kernel $NEWEST has no modules in this snapshot."
+    warn "After rebooting, choose 'Advanced options' in GRUB and boot kernel ${MATCHING[-1]}."
+    warn "Then run 'sudo ugi-emerge -uDN @world' to bring the kernel modules up to date."
+else
+    echo "  Kernel check: OK (default kernel $NEWEST has modules in the snapshot)"
+fi
+
+echo
+echo "The current system will be kept as a backup subvolume; nothing is deleted."
+if [[ "$ASSUME_YES" != yes ]]; then
+    read -rp "Type 'yes' to roll back to snapshot $TARGET: " answer
+    [[ "$answer" == yes ]] || die "aborted"
+fi
+
+# --- Swap the root subvolume -------------------------------------------------------
+TOP="$(mktemp -d /tmp/ugi-rollback.XXXXXX)"
+cleanup() { umount "$TOP" 2>/dev/null || true; rmdir "$TOP" 2>/dev/null || true; }
+trap cleanup EXIT
+mount -o subvolid=5 "$DEVICE" "$TOP"
+
+[[ -d "$TOP/@" ]] || die "no @ subvolume on $DEVICE; this does not look like an Ultimate Gentoo Installer layout"
+[[ -d "$TOP/@snapshots/$TARGET/snapshot" ]] || die "snapshot $TARGET not found under @snapshots"
+
+BACKUP="@rollback-backup-$(date +%Y%m%d-%H%M%S)"
+mv "$TOP/@" "$TOP/$BACKUP"
+if ! btrfs subvolume snapshot "$TOP/@snapshots/$TARGET/snapshot" "$TOP/@"; then
+    mv "$TOP/$BACKUP" "$TOP/@"
+    die "could not create the new @ subvolume; nothing was changed"
+fi
+
+echo
+echo "Done. Snapshot $TARGET is now the system subvolume @."
+echo "  Previous system kept as: $BACKUP"
+echo "  Reboot to start the rolled-back system."
+echo
+echo "When you no longer need the backup, delete it with:"
+echo "  sudo mount -o subvolid=5 $DEVICE /mnt && sudo btrfs subvolume delete /mnt/$BACKUP && sudo umount /mnt"

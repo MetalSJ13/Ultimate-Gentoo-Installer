@@ -96,13 +96,33 @@ around each update:
 sudo ugi-emerge -uDN @world
 ```
 
+### Snapshots
+
+Snapper takes snapshots automatically: hourly (keeping 5 hourly, 7 daily,
+4 weekly and 3 monthly), plus a before/after pair around every `ugi-emerge`
+run. List them with `sudo ugi-rollback --list`.
+
 ### Recovering from a bad update
 
-1. Reboot and choose **Gentoo snapshots** in the GRUB menu, then a snapshot
-   from before the problem.
-2. Once booted, restore it permanently with Snapper, or copy the files you need back.
+1. **Boot a snapshot.** Reboot, choose **Gentoo snapshots** in the GRUB menu,
+   and pick a snapshot from before the problem. It boots like a normal system,
+   with a temporary layer in RAM on top of the read-only snapshot. A notice at
+   login reminds you that changes made now are lost at reboot.
+2. **Keep it.** If that snapshot works, make it your system again:
 
-Snapshots are read-only. A system booted from one is for rescue, not daily use.
+   ```bash
+   sudo ugi-rollback        # lists snapshots and asks which one
+   sudo ugi-rollback 42     # or name it directly
+   ```
+
+   Then reboot. Nothing is deleted: the broken system is kept as a
+   `@rollback-backup-<date>` subvolume, and the tool prints the command to
+   remove it once you're sure.
+
+`/boot` is not part of the snapshots. If the snapshot is older than your
+current kernel, `ugi-rollback` tells you which kernel to pick under
+**Advanced options** in GRUB, and refuses to continue (without `--force`)
+when no installed kernel matches the snapshot at all.
 
 ## Desktop environments
 

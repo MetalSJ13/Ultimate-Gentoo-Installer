@@ -86,7 +86,7 @@ class DryRunTests(unittest.TestCase):
         install(ctx)
         text = ctx.run.transcript_text()
         self.assertNotIn("tar xpf", text)
-        self.assertNotIn("@world", text)
+        self.assertNotIn("in_chroot emerge --update --deep --newuse @world", text)
         self.assertIn("app-admin/sudo", text)
 
     def test_sudoers_dir_created_before_rule(self):
@@ -98,6 +98,22 @@ class DryRunTests(unittest.TestCase):
         place = index_of(lines, "in_chroot install -m 0440 /root/ugi-sudoers.tmp /etc/sudoers.d/10-ugi")
         self.assertLess(mkdir, check)
         self.assertLess(check, place)
+
+    def test_snapshot_tools_installed(self):
+        ctx = dry_ctx()
+        install(ctx)
+        lines = ctx.run.transcript
+        text = ctx.run.transcript_text()
+        module = index_of(lines, "cat > /mnt/gentoo/usr/lib/dracut/modules.d/90ugi-snapshot-overlay/ugi-snapshot-overlay.sh")
+        conf = index_of(lines, "cat > /mnt/gentoo/etc/dracut.conf.d/10-ugi.conf")
+        kernel = index_of(lines, "in_chroot emerge --noreplace sys-kernel/gentoo-kernel-bin")
+        self.assertLess(module, kernel, "dracut module must exist before the first initramfs is built")
+        self.assertLess(conf, kernel)
+        self.assertIn("ugi-snapshot-overlay", lines[conf])
+        for path in ("/usr/local/sbin/ugi-rollback", "/etc/cron.hourly/ugi-snapper-timeline",
+                     "/etc/cron.daily/ugi-snapper-cleanup", "/etc/profile.d/ugi-snapshot-notice.sh"):
+            self.assertIn(f"cat > /mnt/gentoo{path} ", text)
+        self.assertIn("chmod 755 /mnt/gentoo/usr/local/sbin/ugi-rollback", text)
 
     def test_hardened_and_discard(self):
         ctx = dry_ctx(security__hardening="hardened", disk__luks_discard=True)

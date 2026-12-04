@@ -28,8 +28,18 @@ def fstab(ctx: Context) -> None:
         run.run(["chattr", "+C", str(t("/var/lib/libvirt/images"))], check=False)
 
 
+DRACUT_MODULE_DIR = "/usr/lib/dracut/modules.d/90ugi-snapshot-overlay"
+
+
 def dracut(ctx: Context) -> None:
-    ctx.run.write_file(ctx.target("/etc/dracut.conf.d/10-ugi.conf"), render.data_file("dracut.conf"))
+    """Initramfs config. Must run before the kernel is installed, which builds the
+    first initramfs. Includes the ugi-snapshot-overlay module, which makes
+    snapshots booted from the GRUB menu writable (in RAM) so they boot cleanly."""
+    run, t = ctx.run, ctx.target
+    for name in ("module-setup.sh", "ugi-snapshot-overlay.sh"):
+        run.write_file(t(f"{DRACUT_MODULE_DIR}/{name}"),
+                       render.data_file(f"dracut-snapshot-overlay/{name}"), mode=0o755)
+    run.write_file(t("/etc/dracut.conf.d/10-ugi.conf"), render.data_file("dracut.conf"))
 
 
 def microcode(ctx: Context) -> None:
@@ -96,7 +106,13 @@ def snapper(ctx: Context) -> None:
     }.items():
         run.set_kv(cfg, key, value)
 
-    run.write_file(ctx.target("/usr/local/sbin/ugi-emerge"), render.data_file("ugi-emerge"), mode=0o755)
+    t = ctx.target
+    run.write_file(t("/usr/local/sbin/ugi-emerge"), render.data_file("ugi-emerge"), mode=0o755)
+    run.write_file(t("/usr/local/sbin/ugi-rollback"), render.data_file("ugi-rollback"), mode=0o755)
+    # Timeline snapshots and cleanup (skip themselves if snapper ships its own cron jobs)
+    run.write_file(t("/etc/cron.hourly/ugi-snapper-timeline"), render.data_file("cron-snapper-hourly"), mode=0o755)
+    run.write_file(t("/etc/cron.daily/ugi-snapper-cleanup"), render.data_file("cron-snapper-daily"), mode=0o755)
+    run.write_file(t("/etc/profile.d/ugi-snapshot-notice.sh"), render.data_file("profile-snapshot-notice.sh"))
 
 
 def bootloader(ctx: Context) -> None:

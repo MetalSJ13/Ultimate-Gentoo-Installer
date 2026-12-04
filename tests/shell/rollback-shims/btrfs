@@ -1,0 +1,4 @@
+#!/bin/sh
+[ "$1 $2" = "subvolume snapshot" ] || { echo "btrfs stub: unexpected $*" >&2; exit 2; }
+[ -n "$BTRFS_FAIL" ] && { echo "btrfs stub: simulated failure" >&2; exit 1; }
+cp -a "$3" "$4"
