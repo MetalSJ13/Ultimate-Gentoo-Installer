@@ -39,6 +39,15 @@ class UserConfig:
 
 
 @dataclass
+class DesktopConfig:
+    profile: str = "none"      # none | kde | xfce | mate | sway
+    browser: bool = True       # Firefox (prebuilt firefox-bin)
+    bluetooth: bool = True
+    printing: bool = False     # CUPS
+    flatpak: bool = False      # Flatpak + Flathub
+
+
+@dataclass
 class DiskConfig:
     device: str = ""  # e.g. /dev/nvme0n1; may also be given on the command line
     esp_size_mib: int = 1024
@@ -60,6 +69,7 @@ class SecurityConfig:
 class Config:
     system: SystemConfig = field(default_factory=SystemConfig)
     user: UserConfig = field(default_factory=UserConfig)
+    desktop: DesktopConfig = field(default_factory=DesktopConfig)
     disk: DiskConfig = field(default_factory=DiskConfig)
     build: BuildConfig = field(default_factory=BuildConfig)
     security: SecurityConfig = field(default_factory=SecurityConfig)
@@ -67,6 +77,9 @@ class Config:
     def validate(self) -> list[str]:
         errors: list[str] = []
         s, u, d, b, sec = self.system, self.user, self.disk, self.build, self.security
+        from .desktops import CHOICES as DESKTOP_CHOICES
+        if self.desktop.profile not in DESKTOP_CHOICES:
+            errors.append(f"desktop.profile: must be one of {', '.join(DESKTOP_CHOICES)}")
         if not HOSTNAME_RE.match(s.hostname):
             errors.append(f"system.hostname: invalid hostname {s.hostname!r}")
         if not TIMEZONE_RE.match(s.timezone) or ".." in s.timezone:
@@ -148,6 +161,13 @@ keymap   = "us"                 # console keymap
 
 [user]
 name = ""                       # empty = ask during the install
+
+[desktop]
+profile = "none"                # none | kde | xfce | mate | sway
+browser = true                  # Firefox (Mozilla's prebuilt build, no long compile)
+bluetooth = true
+printing = false                # CUPS
+flatpak = false                 # Flatpak with the Flathub repository
 
 [disk]
 device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
