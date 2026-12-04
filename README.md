@@ -20,8 +20,9 @@ cd Ultimate-Gentoo-Installer
 ./ugi.sh                              # guided menu (run as root)
 ```
 
-The guided menu asks for the target disk, init system (OpenRC or systemd), hostname, timezone, language,
-keyboard, user name, build mode and security level, then shows a summary.
+The guided menu asks for the target disk, init system (OpenRC or systemd),
+hostname, timezone, language, keyboard, user name, desktop, build mode,
+security level and an optional GRUB password, then shows a summary.
 From there you can **install**, do a **dry run** (writes every command to
 `plan.sh` without changing anything), or **save** the answers to `ugi.toml`
 and install later. Nothing touches a disk until you choose *Install now*,
@@ -50,6 +51,7 @@ cp ugi.toml.example ugi.toml          # edit hostname, timezone, user, disk...
 | `validate -c FILE` | Check a config file. |
 | `detect [-c FILE]` | Show detected hardware and the make.conf that would be written. |
 | `steps` | List the install steps. |
+| `profile list` / `profile apply NAME` | List desktops, or add one to an installed system (see [Desktop environments](#desktop-environments)). |
 | `config-example` | Print an example config. |
 
 Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
@@ -59,7 +61,15 @@ GitHub runs all tests and ShellCheck on every pull request.
 ## What it sets up
 
 - **Init system:** OpenRC (Gentoo's default) or systemd, chosen in the menu.
-  Services, timers, zram swap and the login screen are set up the right way for each.
+  Each gets the matching stage3 and Portage profile, and its own native tools:
+
+  | | OpenRC | systemd |
+  |---|---|---|
+  | Clock sync | chrony | systemd-timesyncd |
+  | zram swap | zram-init | zram-generator |
+  | Scheduled snapshots | cron (cronie) | Snapper's systemd timers |
+  | Seat/session management | elogind | systemd-logind |
+  | Services enabled with | `rc-update` | `systemctl enable` |
 - **Disk:** whole-disk GPT: 1 GiB ESP (`/boot`) + LUKS2 (aes-xts, argon2id).
 - **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
   `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
@@ -148,7 +158,7 @@ sudo ./ugi.sh profile apply sway --printing --flatpak
 | MATE | LightDM | Full MATE desktop |
 | Sway | LightDM | foot terminal, mako notifications, swaylock/swayidle, screenshots (grim + slurp) |
 
-Every desktop gets PipeWire sound (started automatically on OpenRC), the
+Every desktop gets PipeWire sound (started automatically at login), the
 NetworkManager applet, desktop portals, Noto and DejaVu fonts, and your keyboard
 layout. Optional extras: Firefox (Mozilla's prebuilt build, on by default),
 Bluetooth (on by default), printing with CUPS, and Flatpak with Flathub.
@@ -156,10 +166,19 @@ Bluetooth (on by default), printing with CUPS, and Flatpak with Flathub.
 Hyprland is not offered: it was removed from Gentoo's main repository in
 March 2026 and is now only in an unofficial overlay.
 
-## Credits
+## Roadmap
 
-Several hardening settings were adapted from an external hardening guide;
-proper attribution will be added once the source is confirmed.
+Planned, roughly in this order:
+
+1. **Disk layouts:** encrypted Btrfs (current), encrypted LVM with a swap
+   volume, and unencrypted Btrfs.
+2. **Kernel choice:** `gentoo-kernel-bin` (default), `gentoo-kernel`,
+   `vanilla-kernel`, or manual `gentoo-sources`; a Hardened + SELinux option
+   for minimal and server installs.
+3. **Secure Boot** (opt-in), using shim and a Machine Owner Key.
+4. **Hardware extras:** VM guest tools, power-profiles-daemon, periodic TRIM.
+5. **Rust options:** Rust allowed everywhere (default), no Rust in the kernel,
+   or no Rust at all.
 
 ## License
 
