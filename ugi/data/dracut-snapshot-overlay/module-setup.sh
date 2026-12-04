@@ -20,6 +20,6 @@ installkernel() {
 }
 
 install() {
-    inst_multiple mkdir mount mountpoint
+    inst_multiple mkdir mount umount
     inst_hook pre-pivot 10 "$moddir/ugi-snapshot-overlay.sh"
 }
