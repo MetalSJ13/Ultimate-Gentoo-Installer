@@ -11,14 +11,14 @@ import copy
 from collections.abc import Callable
 from pathlib import Path
 
-from . import config, disks, render
+from . import config, disks, render, timezones
 from .config import Config
 from .hardware import Hardware
 from .ui import BACK, UI, Option
 
 ZONEINFO = Path("/usr/share/zoneinfo")
 TZ_REGIONS = ["Africa", "America", "Antarctica", "Asia", "Atlantic", "Australia",
-              "Europe", "Indian", "Pacific"]
+              "Europe", "Indian", "Pacific", "US", "Etc"]
 COMMON_LOCALES = ["en_US.UTF-8", "en_GB.UTF-8", "de_DE.UTF-8", "fr_FR.UTF-8",
                   "es_ES.UTF-8", "it_IT.UTF-8", "pt_BR.UTF-8", "nl_NL.UTF-8", "pl_PL.UTF-8"]
 COMMON_KEYMAPS = ["us", "uk", "de", "de-latin1", "fr", "es", "it", "br-abnt2", "dvorak"]
@@ -203,10 +203,26 @@ class Wizard:
         if km is not BACK:
             s.keymap = km
 
+    def _zones(self) -> list[str]:
+        if not hasattr(self, "_zone_cache"):
+            self._zone_cache = timezones.list_zones(self.zoneinfo)
+        return self._zone_cache
+
+    def _type_timezone(self, current: str):
+        zones = self._zones()
+        typed = self.ui.text(
+            "System: timezone",
+            "Timezone, e.g. America/Chicago or Europe/Berlin.\n"
+            "Any capitalization works, and a city alone is fine if it is unique (e.g. Chicago).",
+            current, lambda v: timezones.resolve(v, zones).error(v))
+        if typed is BACK:
+            return BACK
+        return timezones.resolve(typed, zones).zone
+
     def ask_timezone(self, current: str):
         regions = [r for r in TZ_REGIONS if (self.zoneinfo / r).is_dir()]
         if not regions:
-            return self.ui.text("System: timezone", "Timezone (e.g. Europe/Berlin):", current, self._validate_tz)
+            return self._type_timezone(current)
         cur_region = current.split("/", 1)[0]
         options = [Option(r, r) for r in regions] + [Option("UTC", "UTC"), Option("Type it in...", OTHER)]
         region = self.ui.select("System: timezone", "Choose your region:", options,
@@ -214,24 +230,15 @@ class Wizard:
         if region is BACK or region == "UTC":
             return region
         if region == OTHER:
-            return self.ui.text("System: timezone", "Timezone (e.g. Europe/Berlin):", current, self._validate_tz)
-        cities = sorted(
-            str(p.relative_to(self.zoneinfo / region))
-            for p in (self.zoneinfo / region).rglob("*") if p.is_file()
-        )
+            return self._type_timezone(current)
+        prefix = region + "/"
+        cities = [z[len(prefix):] for z in self._zones() if z.startswith(prefix)]
         if not cities:
-            return BACK
+            return self._type_timezone(current)
         city = self.ui.select("System: timezone", f"Choose the city/zone in {region}:",
                               [Option(c.replace("_", " "), c) for c in cities],
-                              current.split("/", 1)[1] if current.startswith(region + "/") else None)
+                              current[len(prefix):] if current.startswith(prefix) else None)
         return city if city is BACK else f"{region}/{city}"
-
-    def _validate_tz(self, v: str) -> str | None:
-        if not config.TIMEZONE_RE.match(v) or ".." in v:
-            return "Use a form like Europe/Berlin."
-        if self.zoneinfo.is_dir() and not (self.zoneinfo / v).is_file():
-            return f"Unknown timezone {v!r}."
-        return None
 
     def _choose_or_type(self, title: str, prompt: str, common: list[str], current: str, validate):
         values = common if current in common else [current, *common]
