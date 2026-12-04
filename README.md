@@ -75,6 +75,9 @@ GitHub runs all tests and ShellCheck on every pull request.
 - **Security (baseline):** AppArmor, `lsm=landlock,lockdown,yama,integrity,apparmor,bpf`,
   sysctl hardening, ufw (deny incoming), iwd with MAC randomization,
   sudo for `wheel`, zram swap. An opt-in **hardened** tier adds more.
+  Optionally, a **GRUB password** protects editing boot entries and the GRUB
+  console. Normal boots still only ask for the disk passphrase; booting a
+  snapshot from the GRUB menu asks for the GRUB password.
 - **Resumable:** progress is stored on the target disk. If something fails, fix
   it and run the same `install` command again; choose `resume` to continue.
 - **Logged:** `/tmp/ugi-install.log` on the live system, copied to

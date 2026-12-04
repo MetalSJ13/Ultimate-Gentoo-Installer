@@ -117,14 +117,17 @@ class Runner:
         placeholder: str = "<OUTPUT>",
         check: bool = True,
         env: dict[str, str] | None = None,
+        input_text: str | None = None,
     ) -> str:
-        """Run a command and return its stdout (stripped). Dry run: return placeholder."""
+        """Run a command and return its stdout (stripped). Dry run: return placeholder.
+
+        input_text is fed to stdin and never logged (used for passwords)."""
         display = self._display(cmd, chroot, env)
         LOG.debug("$ %s", display)
         if self.dry_run:
             return placeholder
         proc = subprocess.run(
-            self._full(cmd, chroot), env={**os.environ, **(env or {})},
+            self._full(cmd, chroot), env={**os.environ, **(env or {})}, input=input_text,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, errors="replace",
         )
         if check and proc.returncode != 0:
