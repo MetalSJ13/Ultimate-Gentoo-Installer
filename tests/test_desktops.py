@@ -1,5 +1,6 @@
 import re
 import tempfile
+from unittest import mock
 import unittest
 from pathlib import Path
 
@@ -150,7 +151,9 @@ class ProfileCommandTests(unittest.TestCase):
         quiet_logging()
 
     def test_apply_dry_run_runs_on_this_system(self):
-        with tempfile.TemporaryDirectory() as d:
+        # The dry run describes *this* machine; pin its init so the test doesn't depend
+        # on whether the test runner itself runs systemd (GitHub's does).
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "_installed_init", return_value="openrc"):
             script = Path(d) / "plan.sh"
             rc = cli.main(["profile", "apply", "xfce", "--dry-run", "--script", str(script), "--printing"])
             self.assertEqual(rc, 0)

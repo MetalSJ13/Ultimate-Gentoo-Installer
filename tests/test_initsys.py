@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from ugi import cli, config, desktops, initsys
@@ -76,9 +77,10 @@ class SystemdInstallTests(unittest.TestCase):
         for unit in ("apparmor.service", "NetworkManager.service", "systemd-timesyncd.service", "ufw.service",
                      "grub-btrfsd.service", "snapper-timeline.timer", "snapper-cleanup.timer"):
             self.assertIn(f"in_chroot systemctl enable {unit}", text)
-        # nothing OpenRC-specific
-        for needle in ("rc-update", "cronie", "chrony", "zram-init", "elogind", "/etc/cron.hourly",
-                       "display-manager-init"):
+        # nothing OpenRC-specific installed or enabled. (The live CD may sync its clock
+        # with chronyd before installing; that's the live system, not the new one.)
+        for needle in ("rc-update", "sys-process/cronie", "net-misc/chrony", "sys-block/zram-init", "elogind",
+                       "/etc/cron.hourly", "display-manager-init"):
             self.assertNotIn(needle, text)
         # machine ID before enabling services, all before the password prompts
         self.assertLess(lines.index("in_chroot systemd-machine-id-setup"),
@@ -113,6 +115,18 @@ class SystemdInstallTests(unittest.TestCase):
         self.assertIn("/etc/cron.hourly/ugi-snapper-timeline", text)
         self.assertNotIn("systemctl", text)
         self.assertNotIn("vconsole.conf", text)
+
+
+class ProfileApplyOnSystemdTests(unittest.TestCase):
+    def test_apply_uses_systemd_units(self):
+        quiet_logging()
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli, "_installed_init", return_value="systemd"):
+            script = Path(d) / "plan.sh"
+            self.assertEqual(cli.main(["profile", "apply", "kde", "--dry-run", "--script", str(script)]), 0)
+            text = script.read_text()
+        self.assertIn("eselect profile set default/linux/amd64/23.0/desktop/plasma/systemd", text)
+        self.assertIn("systemctl enable sddm.service", text)
+        self.assertNotIn("rc-update", text)
 
 
 class InstalledInitDetectionTests(unittest.TestCase):
