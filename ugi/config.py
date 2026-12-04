@@ -63,6 +63,7 @@ class BuildConfig:
 @dataclass
 class SecurityConfig:
     hardening: str = "baseline"
+    grub_password: bool = False   # protect GRUB's editor/console; normal boots need no GRUB password
 
 
 @dataclass
@@ -186,6 +187,10 @@ mode = "hybrid"
 # "baseline": defaults that should not break a desktop
 # "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
 hardening = "baseline"
+# true: password-protect editing boot entries and GRUB's command line.
+# Normal boots still need no GRUB password (only the disk passphrase);
+# booting a snapshot from the GRUB menu does ask for it.
+grub_password = false
 """
 
 

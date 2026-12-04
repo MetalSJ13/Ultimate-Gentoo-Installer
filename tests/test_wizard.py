@@ -59,9 +59,9 @@ def make_zoneinfo():
 
 
 # Answers for a full first pass: disk, TRIM, libvirt, hostname, region, city,
-# locale, keymap, user, desktop, build, security
+# locale, keymap, user, desktop, build, security, GRUB password
 FULL_PASS = ["/dev/nvme0n1", True, False, "workstation", "Europe", "Berlin",
-             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened"]
+             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened", True]
 
 
 class WizardTests(unittest.TestCase):
@@ -89,6 +89,8 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(cfg.system.keymap, "de-latin1")
         self.assertEqual(cfg.user.name, "sj")
         self.assertEqual(cfg.security.hardening, "hardened")
+        self.assertTrue(cfg.security.grub_password)
+        self.assertIn("GRUB editor password", "\n".join(w.summary_lines()))
         self.assertEqual(cfg.validate(), [])
         self.assertEqual(ui.answers, [])
 
@@ -129,8 +131,8 @@ class WizardTests(unittest.TestCase):
         start.system.hostname = "keepme"
         start.user.name = "alice"
         # pick the SSD, then Esc on every later question: TRIM, VM images, hostname,
-        # timezone region, locale, keymap, user, desktop, build, security
-        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 10 + [wizard.SAVE],
+        # timezone region, locale, keymap, user, desktop, build, security, GRUB password
+        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 11 + [wizard.SAVE],
                          cfg=start)
         action, cfg = w.run()
         self.assertEqual(action, wizard.SAVE)
@@ -142,8 +144,9 @@ class WizardTests(unittest.TestCase):
     def test_install_blocked_until_complete(self):
         # skip everything, try to install, get told why, then save instead
         no_disks = ()
-        w, ui = self.wiz([BACK, BACK, BACK, BACK, BACK, BACK, BACK, BACK, wizard.INSTALL, wizard.SAVE],
-                         disks=no_disks)
+        # no disk question (no disks), then Esc on: hostname, timezone region, locale,
+        # keymap, user, desktop, build, security, GRUB password
+        w, ui = self.wiz([BACK] * 9 + [wizard.INSTALL, wizard.SAVE], disks=no_disks)
         action, _ = w.run()
         self.assertEqual(action, wizard.SAVE)
         titles = [t for t, _ in ui.shown]
@@ -192,7 +195,7 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(w.cfg.desktop.profile, "sway")
 
     def test_change_section_from_summary(self):
-        w, ui = self.wiz(FULL_PASS + ["Security", "baseline", wizard.SAVE])
+        w, ui = self.wiz(FULL_PASS + ["Security", "baseline", False, wizard.SAVE])
         action, cfg = w.run()
         self.assertEqual(cfg.security.hardening, "baseline")
 

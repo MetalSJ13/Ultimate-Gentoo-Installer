@@ -17,7 +17,7 @@ from . import log
 from .context import Context
 from .errors import UgiError
 from .log import LOG
-from .steps import boot, desktop, disk, portage, preflight, stage3, system
+from .steps import boot, desktop, disk, grub_password, portage, preflight, stage3, system
 
 
 @dataclass(frozen=True)
@@ -58,6 +58,7 @@ PLAN: list[Step] = [
     Step("desktop_packages", desktop.packages, "Desktop: install packages"),
     Step("desktop_setup", desktop.setup, "Desktop: login screen, keyboard, services"),
     Step("users", system.users, "Users and passwords"),
+    Step("grub_password", grub_password.run, "Optional GRUB password"),
     Step("finish", system.finish, "Clean up"),
 ]
 

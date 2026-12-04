@@ -145,7 +145,8 @@ class Wizard:
             f"User:      {c.user.name or '(not set)'} (member of wheel, can use sudo)",
             f"Desktop:   {self.desktop_summary()}",
             f"Build:     {build}",
-            f"Security:  {c.security.hardening}",
+            f"Security:  {c.security.hardening}"
+            + (", GRUB editor password" if c.security.grub_password else ""),
             f"Hardware:  {hw.threads} threads, {hw.ram_gib} GiB RAM, GPU: {' '.join(hw.video_cards) or 'none'}"
             f" -> make -j{jobs}",
         ]
@@ -309,3 +310,13 @@ class Wizard:
         ], self.cfg.security.hardening)
         if choice is not BACK:
             self.cfg.security.hardening = choice
+        self.cfg.security.grub_password = _yes_no(
+            self.ui, "Security: GRUB password",
+            "Password-protect editing the boot menu?\n"
+            "Without it, anyone at the keyboard can edit a boot entry to get a root shell. "
+            "Normal boots never ask for this password, only for the disk passphrase. "
+            "Booting a snapshot from the GRUB menu does ask for it.",
+            self.cfg.security.grub_password,
+            yes_help="Recommended for laptops and shared computers",
+            no_help="Default",
+        )
