@@ -13,6 +13,9 @@ setup() {
     mount -t tmpfs ugi-test "$T" && mount --make-shared "$T"
     mkdir -p "$T/newroot"
     mount --bind "$SRC" "$T/newroot" && mount -o remount,bind,ro "$T/newroot"
+    # Like a real snapshot root, the root mount itself does not propagate back to
+    # its source (a bind of a shared mount would); its parent stays shared.
+    mount --make-private "$T/newroot"
     export NEWROOT="$T/newroot" UGI_OVERLAY_DIR="$T/ovl"
 }
 teardown() { umount -R "$T" 2>/dev/null || umount -Rl "$T"; rmdir "$T"; rm -rf "$SRC"; }
