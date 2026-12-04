@@ -53,7 +53,8 @@ cp ugi.toml.example ugi.toml          # edit hostname, timezone, user, disk...
 | `config-example` | Print an example config. |
 
 Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
-(no root or real disk needed).
+(no root or real disk needed; the mount-based shell tests run when you are root).
+GitHub runs all tests and ShellCheck on every pull request.
 
 ## What it sets up
 
@@ -157,6 +158,16 @@ March 2026 and is now only in an unofficial overlay.
 
 Several hardening settings were adapted from an external hardening guide;
 proper attribution will be added once the source is confirmed.
+
+## License
+
+Copyright (C) 2026 MetalSJ13 and contributors.
+
+This program is free software: you can redistribute it and/or modify it under
+the terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. It is distributed WITHOUT ANY WARRANTY; see [LICENSE](LICENSE) for
+the full text.
 
 ## Contributing
 
