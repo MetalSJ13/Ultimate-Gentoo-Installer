@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Ultimate Gentoo Installer: remind the user when running a booted snapshot.
 if [ -e /etc/ugi-snapshot-boot ]; then
     echo

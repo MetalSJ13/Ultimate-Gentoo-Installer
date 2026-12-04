@@ -53,7 +53,8 @@ cp ugi.toml.example ugi.toml          # edit hostname, timezone, user, disk...
 | `config-example` | Print an example config. |
 
 Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
-(no root or real disk needed).
+(no root or real disk needed; the mount-based shell tests run when you are root).
+GitHub runs all tests and ShellCheck on every pull request.
 
 ## What it sets up
 
