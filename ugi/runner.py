@@ -42,7 +42,13 @@ class Runner:
         self.transcript: list[str] = []
 
     # -- display -----------------------------------------------------------
+    @property
+    def on_target(self) -> bool:
+        """True when operating on an installed system (mnt is /): no chroot needed."""
+        return str(self.mnt) == "/"
+
     def _display(self, cmd: list[str], chroot: bool, env: dict[str, str] | None) -> str:
+        chroot = chroot and not self.on_target
         prefix = " ".join(f"{k}={shlex.quote(v)}" for k, v in (env or {}).items())
         body = shlex.join(cmd)
         if chroot:
@@ -50,7 +56,7 @@ class Runner:
         return f"{prefix} {body}" if prefix else body
 
     def _full(self, cmd: list[str], chroot: bool) -> list[str]:
-        if not chroot:
+        if not chroot or self.on_target:
             return cmd
         return [
             "chroot", str(self.mnt), "/usr/bin/env", "-i", "HOME=/root",

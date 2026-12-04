@@ -11,7 +11,7 @@ import copy
 from collections.abc import Callable
 from pathlib import Path
 
-from . import config, disks, render, timezones
+from . import config, desktops, disks, render, timezones
 from .config import Config
 from .hardware import Hardware
 from .ui import BACK, UI, Option
@@ -71,6 +71,7 @@ class Wizard:
             ("Disk", self.ask_disk),
             ("System", self.ask_system),
             ("User", self.ask_user),
+            ("Desktop", self.ask_desktop),
             ("Build", self.ask_build),
             ("Security", self.ask_security),
         ]
@@ -142,6 +143,7 @@ class Wizard:
             f"VM-image subvolume: {'yes' if c.disk.libvirt_subvol else 'no'}",
             f"System:    {c.system.hostname}, {c.system.timezone}, {c.system.locale}, keymap {c.system.keymap}",
             f"User:      {c.user.name or '(not set)'} (member of wheel, can use sudo)",
+            f"Desktop:   {self.desktop_summary()}",
             f"Build:     {build}",
             f"Security:  {c.security.hardening}",
             f"Hardware:  {hw.threads} threads, {hw.ram_gib} GiB RAM, GPU: {' '.join(hw.video_cards) or 'none'}"
@@ -255,6 +257,39 @@ class Wizard:
             self.cfg.user.name, validate_username)
         if v is not BACK:
             self.cfg.user.name = v
+
+    def desktop_summary(self) -> str:
+        dc = self.cfg.desktop
+        d = desktops.get(dc.profile)
+        if d is None:
+            return "none (console only; add one later with ./ugi.sh profile apply)"
+        extras = [name for name, on in (("Firefox", dc.browser), ("Bluetooth", dc.bluetooth),
+                                        ("printing", dc.printing), ("Flatpak", dc.flatpak)) if on]
+        dm = "SDDM" if d.display_manager == "sddm" else "LightDM"
+        return f"{d.title} ({dm} login)" + (f" + {', '.join(extras)}" if extras else "")
+
+    def ask_desktop(self) -> None:
+        dc = self.cfg.desktop
+        options = [Option("None (console only)", "none", "You can add a desktop later: ./ugi.sh profile apply <name>")]
+        for d in desktops.DESKTOPS.values():
+            help_text = d.description
+            if d.wayland_only and "nvidia" in self.hw.video_cards:
+                help_text += " Note: NVIDIA's driver is not officially supported."
+            options.append(Option(d.title, d.name, help_text))
+        choice = self.ui.select("Desktop", "Which desktop environment should be installed?\n"
+                                "Hyprland is not offered: it left Gentoo's main repository in 2026.",
+                                options, dc.profile)
+        if choice is not BACK:
+            dc.profile = choice
+        if dc.profile == "none":
+            return
+        dc.browser = _yes_no(self.ui, "Desktop: browser", "Install Firefox?\n"
+                             "Mozilla's prebuilt version is used, so it doesn't compile for hours.", dc.browser)
+        dc.bluetooth = _yes_no(self.ui, "Desktop: Bluetooth", "Set up Bluetooth?", dc.bluetooth)
+        dc.printing = _yes_no(self.ui, "Desktop: printing", "Set up printing (CUPS)?", dc.printing)
+        dc.flatpak = _yes_no(self.ui, "Desktop: Flatpak",
+                             "Install Flatpak with the Flathub app store?\n"
+                             "Handy for apps Gentoo doesn't package; they run sandboxed.", dc.flatpak)
 
     def ask_build(self) -> None:
         choice = self.ui.select("Build", "How should packages be built?", [

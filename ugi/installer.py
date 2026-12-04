@@ -17,7 +17,7 @@ from . import log
 from .context import Context
 from .errors import UgiError
 from .log import LOG
-from .steps import boot, disk, portage, preflight, stage3, system
+from .steps import boot, desktop, disk, portage, preflight, stage3, system
 
 
 @dataclass(frozen=True)
@@ -52,6 +52,11 @@ PLAN: list[Step] = [
     Step("sysctl", system.sysctl, "Kernel hardening (sysctl)"),
     Step("sudo", system.sudo, "sudo"),
     Step("services", system.services, "Enable services"),
+    # Desktop before the password prompts, so the long part runs unattended
+    Step("desktop_profile", desktop.configure, "Desktop: Portage profile and USE flags"),
+    Step("desktop_world", desktop.world, "Desktop: update @world"),
+    Step("desktop_packages", desktop.packages, "Desktop: install packages"),
+    Step("desktop_setup", desktop.setup, "Desktop: login screen, keyboard, services"),
     Step("users", system.users, "Users and passwords"),
     Step("finish", system.finish, "Clean up"),
 ]

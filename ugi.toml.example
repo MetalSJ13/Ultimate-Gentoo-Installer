@@ -10,6 +10,13 @@ keymap   = "us"                 # console keymap
 [user]
 name = ""                       # empty = ask during the install
 
+[desktop]
+profile = "none"                # none | kde | xfce | mate | sway
+browser = true                  # Firefox (Mozilla's prebuilt build, no long compile)
+bluetooth = true
+printing = false                # CUPS
+flatpak = false                 # Flatpak with the Flathub repository
+
 [disk]
 device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
 esp_size_mib = 1024             # holds GRUB, kernels and initramfs

@@ -104,7 +104,9 @@ def users(ctx: Context) -> None:
             LOG.warning("Invalid user name %r.", name)
         name = input("Name of your user account (lowercase): ").strip()
 
-    groups = USER_GROUPS if ctx.dry_run else _existing_groups(ctx, USER_GROUPS)
+    from .desktop import extra_user_groups
+    wanted = USER_GROUPS + extra_user_groups(ctx)
+    groups = wanted if ctx.dry_run else _existing_groups(ctx, wanted)
     if ctx.dry_run or not run.succeeds(["id", name], chroot=True):
         run.run(["useradd", "-m", "-s", "/bin/bash", "-G", ",".join(groups), name], chroot=True)
     LOG.info("Set the password for '%s'", name)

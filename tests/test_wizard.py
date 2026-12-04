@@ -59,9 +59,9 @@ def make_zoneinfo():
 
 
 # Answers for a full first pass: disk, TRIM, libvirt, hostname, region, city,
-# locale, keymap, user, build, security
+# locale, keymap, user, desktop, build, security
 FULL_PASS = ["/dev/nvme0n1", True, False, "workstation", "Europe", "Berlin",
-             "de_DE.UTF-8", "de-latin1", "sj", "hybrid", "hardened"]
+             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened"]
 
 
 class WizardTests(unittest.TestCase):
@@ -129,8 +129,8 @@ class WizardTests(unittest.TestCase):
         start.system.hostname = "keepme"
         start.user.name = "alice"
         # pick the SSD, then Esc on every later question: TRIM, VM images, hostname,
-        # timezone region, locale, keymap, user, build, security
-        w, ui = self.wiz(["/dev/nvme0n1", BACK, BACK, BACK, BACK, BACK, BACK, BACK, BACK, BACK, wizard.SAVE],
+        # timezone region, locale, keymap, user, desktop, build, security
+        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 10 + [wizard.SAVE],
                          cfg=start)
         action, cfg = w.run()
         self.assertEqual(action, wizard.SAVE)
@@ -151,6 +151,45 @@ class WizardTests(unittest.TestCase):
         problems = dict(ui.shown)["Cannot continue yet"]
         self.assertTrue(any("disk" in p for p in problems))
         self.assertTrue(any("user" in p for p in problems))
+
+    def test_desktop_with_extras(self):
+        answers = FULL_PASS[:9] + ["kde", True, False, True, True] + FULL_PASS[10:] + [wizard.SAVE]
+        w, ui = self.wiz(answers)
+        action, cfg = w.run()
+        self.assertEqual(cfg.desktop.profile, "kde")
+        self.assertTrue(cfg.desktop.browser)
+        self.assertFalse(cfg.desktop.bluetooth)
+        self.assertTrue(cfg.desktop.printing)
+        self.assertTrue(cfg.desktop.flatpak)
+        self.assertIn("KDE Plasma (SDDM login) + Firefox, printing, Flatpak", "\n".join(w.summary_lines()))
+
+    def test_no_desktop_skips_extras(self):
+        w, ui = self.wiz(FULL_PASS + [wizard.SAVE])
+        w.run()
+        titles = [t for _, t in ui.asked]
+        self.assertIn("Desktop", titles)
+        self.assertNotIn("Desktop: browser", titles)
+        self.assertIn("console only", "\n".join(w.summary_lines()))
+
+    def test_desktop_choices_and_nvidia_note(self):
+        captured = {}
+
+        class Spy(ScriptedUI):
+            def select(self, title, prompt, options, default=None):
+                if title == "Desktop":
+                    captured["options"] = options
+                    captured["prompt"] = prompt
+                return super().select(title, prompt, options, default)
+
+        w = wizard.Wizard(Spy(["sway", True, True, False, False]), config.Config(), HW,
+                          list_disks=lambda: [SSD], zoneinfo=self.zoneinfo)
+        w.ask_desktop()
+        values = [o.value for o in captured["options"]]
+        self.assertEqual(values, ["none", "kde", "xfce", "mate", "sway"])
+        sway = next(o for o in captured["options"] if o.value == "sway")
+        self.assertIn("NVIDIA", sway.help)        # HW has an NVIDIA card
+        self.assertIn("Hyprland", captured["prompt"])
+        self.assertEqual(w.cfg.desktop.profile, "sway")
 
     def test_change_section_from_summary(self):
         w, ui = self.wiz(FULL_PASS + ["Security", "baseline", wizard.SAVE])

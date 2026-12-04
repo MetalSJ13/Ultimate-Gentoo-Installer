@@ -101,6 +101,83 @@ def cmd_menu(args: argparse.Namespace) -> int:
     return 0
 
 
+def _is_live_system(cmdline_path: Path = Path("/proc/cmdline")) -> bool:
+    """Gentoo live media boot with 'cdroot' (genkernel) or 'root=live:' (dracut)."""
+    try:
+        cmdline = cmdline_path.read_text().split()
+    except OSError:
+        return False
+    return "cdroot" in cmdline or any(arg.startswith(("cdroot=", "root=live:")) for arg in cmdline)
+
+
+def _installed_keymap(root: Path = Path("/")) -> str:
+    try:
+        for line in (root / "etc/conf.d/keymaps").read_text().splitlines():
+            line = line.strip()
+            if line.startswith("keymap="):
+                return line.split("=", 1)[1].strip().strip('"\'') or "us"
+    except OSError:
+        pass
+    return "us"
+
+
+def cmd_profile(args: argparse.Namespace) -> int:
+    import os
+
+    from . import desktops
+    from .steps import desktop as desktop_steps
+
+    if args.action == "list":
+        for d in desktops.DESKTOPS.values():
+            print(f"{d.name:<6} {d.title:<11} {d.description}")
+        return 0
+
+    if args.name not in desktops.NAMES:
+        raise UgiError(f"Unknown desktop {args.name!r}. Choose one of: {', '.join(desktops.NAMES)}")
+    dry = args.dry_run
+    if not dry and os.geteuid() != 0:
+        raise UgiError("Run as root (sudo ./ugi.sh profile apply ...), or use --dry-run.")
+    if not dry and _is_live_system():
+        raise UgiError("This is the live CD. Pick a desktop in the installer menu instead, "
+                       "or run this command on the installed system.")
+
+    log.setup(None if dry else Path("/var/log/ugi/profile.log"), verbose=args.verbose, quiet_output=dry)
+    cfg = config.Config()
+    cfg.system.keymap = _installed_keymap()
+    cfg.desktop = config.DesktopConfig(
+        profile=args.name, browser=not args.no_browser, bluetooth=not args.no_bluetooth,
+        printing=args.printing, flatpak=args.flatpak,
+    )
+    root = Path("/")
+    runner = Runner(root, dry_run=dry)
+    ctx = Context(cfg=cfg, hw=hardware.detect(), run=runner, state=State(root, dry_run=True),
+                  mnt=root, dry_run=dry)
+    d = desktops.DESKTOPS[args.name]
+    LOG.info("Adding the %s desktop to this system%s", d.title, " (DRY RUN)" if dry else "")
+    try:
+        for step in desktop_steps.STEPS:
+            runner.comment(step.__doc__.splitlines()[0] if step.__doc__ else step.__name__)
+            step(ctx)
+    except CommandError as exc:
+        LOG.error("%s", exc)
+        LOG.error("Fix the problem and run the same command again; finished parts are skipped quickly.")
+        return 1
+
+    if dry:
+        text = runner.transcript_text()
+        if args.script:
+            Path(args.script).write_text(text, encoding="utf-8")
+            LOG.info("Dry-run transcript written to %s", args.script)
+        else:
+            sys.stdout.write(text)
+        return 0
+    LOG.info("%s is installed. Reboot, or start the login screen now with: rc-service display-manager start",
+             d.title)
+    if args.printing:
+        LOG.info("To manage printers, add your user to the lpadmin group: usermod -aG lpadmin <user>")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     log.setup(None)
     _load_config(args.config, None)
@@ -164,6 +241,20 @@ def build_parser() -> argparse.ArgumentParser:
     pd = sub.add_parser("detect", help="show detected hardware and the make.conf that would be written")
     pd.add_argument("-c", "--config", type=Path)
     pd.set_defaults(func=cmd_detect)
+
+    pp = sub.add_parser("profile", help="add a desktop environment to an installed system")
+    pp_sub = pp.add_subparsers(dest="action", required=True)
+    pp_sub.add_parser("list", help="list the available desktops")
+    pa = pp_sub.add_parser("apply", help="install and set up a desktop (run as root on the installed system)")
+    pa.add_argument("name", help="kde, xfce, mate or sway")
+    pa.add_argument("--no-browser", action="store_true", help="don't install Firefox")
+    pa.add_argument("--no-bluetooth", action="store_true", help="don't set up Bluetooth")
+    pa.add_argument("--printing", action="store_true", help="set up printing (CUPS)")
+    pa.add_argument("--flatpak", action="store_true", help="install Flatpak with Flathub")
+    pa.add_argument("--dry-run", action="store_true", help="change nothing; print the commands")
+    pa.add_argument("--script", help="with --dry-run: write the commands to this file")
+    pa.add_argument("-v", "--verbose", action="store_true")
+    pp.set_defaults(func=cmd_profile)
 
     ps = sub.add_parser("steps", help="list the install steps")
     ps.set_defaults(func=cmd_steps)
