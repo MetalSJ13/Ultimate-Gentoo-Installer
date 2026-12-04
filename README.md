@@ -17,15 +17,33 @@ already on the media because Portage needs it.
 ```bash
 git clone https://github.com/MetalSJ13/Ultimate-Gentoo-Installer.git
 cd Ultimate-Gentoo-Installer
+./ugi.sh                              # guided menu (run as root)
+```
+
+The guided menu asks for the target disk, hostname, timezone, language,
+keyboard, user name, build mode and security level, then shows a summary.
+From there you can **install**, do a **dry run** (writes every command to
+`plan.sh` without changing anything), or **save** the answers to `ugi.toml`
+and install later. Nothing touches a disk until you choose *Install now*,
+confirm it, and type `yes` at the installer's own prompt. Passwords are never
+stored in the config; the installer asks for them at the end.
+
+Arrow keys move, Enter chooses, and Esc keeps the value shown. Use
+`./ugi.sh menu --plain` for numbered prompts instead of the full-screen menu
+(this also happens automatically if the terminal can't show it).
+
+Prefer a config file? Write it by hand and skip the menu:
+
+```bash
 cp ugi.toml.example ugi.toml          # edit hostname, timezone, user, disk...
 ./ugi.sh validate -c ugi.toml         # check the config
-./ugi.sh detect -c ugi.toml           # show detected hardware + make.conf
 ./ugi.sh install -c ugi.toml --dry-run --script plan.sh   # review every command
 ./ugi.sh install -c ugi.toml          # real install (WIPES the disk)
 ```
 
 | Command | What it does |
 |---|---|
+| `menu [-c FILE] [--plain]` | Guided menu (also what `./ugi.sh` with no arguments runs). Edits `FILE` if it exists (default `ugi.toml`). |
 | `install -c FILE [--disk DEV]` | Install. Re-run on the same disk and choose `resume` after a failure. |
 | `install --dry-run [--script F]` | Change nothing; write a shell script of every command and file the install would run or write. |
 | `install --yes` | Don't ask before wiping (unattended installs). Passphrase and passwords are still asked. |

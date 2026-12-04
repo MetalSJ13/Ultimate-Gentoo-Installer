@@ -7,6 +7,7 @@ The guided menu (planned) will only *write* this file; the installer only
 from __future__ import annotations
 
 import dataclasses
+import json
 import re
 import tomllib
 from dataclasses import dataclass, field
@@ -166,3 +167,26 @@ mode = "hybrid"
 # "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
 hardening = "baseline"
 """
+
+
+def _toml_value(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, str):
+        # JSON string escaping is valid TOML basic-string syntax
+        return json.dumps(value, ensure_ascii=False)
+    raise TypeError(f"cannot write {type(value).__name__} to TOML")
+
+
+def to_toml(cfg: Config, header: str = "Written by the Ultimate Gentoo Installer menu.") -> str:
+    """Serialize a Config back to TOML (the stdlib can read TOML but not write it)."""
+    lines = [f"# {header}", "# Edit by hand or run `./ugi.sh menu -c <this file>` again.", ""]
+    for section in dataclasses.fields(Config):
+        lines.append(f"[{section.name}]")
+        obj = getattr(cfg, section.name)
+        for f in dataclasses.fields(obj):
+            lines.append(f"{f.name} = {_toml_value(getattr(obj, f.name))}")
+        lines.append("")
+    return "\n".join(lines)

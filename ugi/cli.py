@@ -1,5 +1,7 @@
 """Command-line interface.
 
+    python -m ugi                       (no arguments: the guided menu)
+    python -m ugi menu [-c ugi.toml] [--plain]
     python -m ugi install --config ugi.toml [--disk /dev/sdX] [--dry-run]
     python -m ugi validate --config ugi.toml
     python -m ugi config-example > ugi.toml
@@ -63,6 +65,42 @@ def cmd_install(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_menu(args: argparse.Namespace) -> int:
+    from . import ui, wizard
+
+    path: Path = args.config or Path("ugi.toml")
+    cfg = config.load(path) if path.exists() else config.Config()
+    if args.disk:
+        cfg.disk.device = args.disk
+    hw = hardware.detect()
+
+    with ui.open_ui(force_plain=args.plain) as screen:
+        action, cfg = wizard.Wizard(screen, cfg, hw).run()
+
+    if action == wizard.QUIT:
+        print("Quit without saving.")
+        return 0
+    path.write_text(config.to_toml(cfg), encoding="utf-8")
+    print(f"Config saved to {path}")
+
+    install_args = argparse.Namespace(
+        config=path, disk=None, dry_run=False, script=None,
+        log=str(DEFAULT_LOG), yes=False, verbose=False,
+    )
+    if action == wizard.DRY_RUN:
+        install_args.dry_run = True
+        install_args.script = "plan.sh"
+        rc = cmd_install(install_args)
+        if rc == 0:
+            print("Review plan.sh, then run the menu again and choose 'Install now'"
+                  f" (or: ./ugi.sh install -c {path}).")
+        return rc
+    if action == wizard.INSTALL:
+        return cmd_install(install_args)
+    print(f"Install later with: ./ugi.sh install -c {path}")
+    return 0
+
+
 def cmd_validate(args: argparse.Namespace) -> int:
     log.setup(None)
     _load_config(args.config, None)
@@ -97,7 +135,13 @@ def cmd_steps(_args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m ugi", description="Ultimate Gentoo Installer")
     p.add_argument("--version", action="version", version=__version__)
-    sub = p.add_subparsers(dest="command", required=True)
+    sub = p.add_subparsers(dest="command")
+
+    pm = sub.add_parser("menu", help="guided menu that writes the config and can start the install (default)")
+    pm.add_argument("-c", "--config", type=Path, help="config file to edit/write (default ./ugi.toml)")
+    pm.add_argument("--disk", help="preselect the target disk")
+    pm.add_argument("--plain", action="store_true", help="numbered prompts instead of the full-screen menu")
+    pm.set_defaults(func=cmd_menu)
 
     pi = sub.add_parser("install", help="install Gentoo (wipes the target disk)")
     pi.add_argument("-c", "--config", type=Path, help="TOML config file")
@@ -128,6 +172,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command is None:  # no arguments: start the guided menu
+        args = build_parser().parse_args(["menu", *(argv or [])])
     try:
         return args.func(args)
     except UgiError as exc:
