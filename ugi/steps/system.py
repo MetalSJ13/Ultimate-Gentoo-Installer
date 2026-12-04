@@ -100,7 +100,7 @@ def services(ctx: Context) -> None:
         # without disabling anything already configured.
         ctx.run.run(["systemd-machine-id-setup"], chroot=True)
         ctx.run.run(["systemctl", "preset-all", "--preset-mode=enable-only"], chroot=True)
-    enable_services(ctx, SERVICES)
+    enable_services(ctx, (["lvm"] if ctx.lvm else []) + SERVICES)
 
 
 def users(ctx: Context) -> None:

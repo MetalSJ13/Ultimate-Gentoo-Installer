@@ -20,9 +20,15 @@ flatpak = false                 # Flatpak with the Flathub repository
 
 [disk]
 device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
+# "encrypted":     LUKS2-encrypted Btrfs (recommended)
+# "encrypted-lvm": LUKS2 -> LVM with a Btrfs root volume and a swap volume,
+#                  so the system can hibernate
+# "unencrypted":   plain Btrfs, no passphrase at boot
+layout = "encrypted"
+swap_gib = 0                    # encrypted-lvm only: swap volume size; 0 = same as RAM
 esp_size_mib = 1024             # holds GRUB, kernels and initramfs
-luks_discard = false            # true = pass SSD TRIM through LUKS (faster SSD,
-                                # reveals which blocks are in use)
+luks_discard = false            # encrypted layouts: pass SSD TRIM through LUKS
+                                # (faster SSD, reveals which blocks are in use)
 libvirt_subvol = true           # separate no-CoW subvolume for VM images
 
 [build]

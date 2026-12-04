@@ -58,9 +58,9 @@ def make_zoneinfo():
     return d, root
 
 
-# Answers for a full first pass: disk, TRIM, libvirt, init, hostname, region, city,
+# Answers for a full first pass: disk, layout, TRIM, libvirt, init, hostname, region, city,
 # locale, keymap, user, desktop, build, security, GRUB password
-FULL_PASS = ["/dev/nvme0n1", True, False, "openrc", "workstation", "Europe", "Berlin",
+FULL_PASS = ["/dev/nvme0n1", "encrypted", True, False, "openrc", "workstation", "Europe", "Berlin",
              "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened", True]
 
 
@@ -121,18 +121,55 @@ class WizardTests(unittest.TestCase):
             w.ask_disk()
 
     def test_hdd_skips_trim_question(self):
-        w, ui = self.wiz(["/dev/sdb", True])
+        w, ui = self.wiz(["/dev/sdb", "encrypted", True])
         w.ask_disk()
         self.assertEqual(w.cfg.disk.device, "/dev/sdb")
-        self.assertEqual([t for _, t in ui.asked], ["Disk", "Disk: VM images"])
+        self.assertEqual([t for _, t in ui.asked], ["Disk", "Disk: layout", "Disk: VM images"])
+
+    def test_unencrypted_skips_trim_question(self):
+        start = config.Config()
+        start.disk.luks_discard = True
+        w, ui = self.wiz(["/dev/nvme0n1", "unencrypted", True], cfg=start)
+        w.ask_disk()
+        self.assertEqual(w.cfg.disk.layout, "unencrypted")
+        self.assertFalse(w.cfg.disk.luks_discard)
+        self.assertEqual([t for _, t in ui.asked], ["Disk", "Disk: layout", "Disk: VM images"])
+        self.assertIn("NOT encrypted", "\n".join(w.summary_lines()))
+
+    def test_lvm_asks_swap_size(self):
+        w, ui = self.wiz(["/dev/nvme0n1", "encrypted-lvm", "32", False, True])
+        w.ask_disk()
+        self.assertEqual(w.cfg.disk.layout, "encrypted-lvm")
+        self.assertEqual(w.cfg.disk.swap_gib, 32)
+        self.assertEqual([t for _, t in ui.asked],
+                         ["Disk", "Disk: layout", "Disk: swap size", "Disk: SSD TRIM", "Disk: VM images"])
+        self.assertIn("32 GiB swap for hibernation", "\n".join(w.summary_lines()))
+
+    def test_lvm_swap_limited_by_disk_size(self):
+        small = Disk("/dev/sdc", 64 * 1024**3, "Small SSD", rotational=False)
+        w, ui = self.wiz(["/dev/sdc", "encrypted-lvm", "33", False, True])
+        w.list_disks = lambda: [small]
+        w.ask_disk()                       # 64 - 1 (ESP) - 30 (system) = 33 is the most allowed
+        self.assertEqual(w.cfg.disk.swap_gib, 33)
+        w, ui = self.wiz(["/dev/sdc", "encrypted-lvm", "34", False, True])
+        w.list_disks = lambda: [small]
+        with self.assertRaises(AssertionError) as caught:
+            w.ask_disk()
+        self.assertIn("between 1 and 33", str(caught.exception))
+
+    def test_lvm_swap_same_as_ram_is_stored_as_auto(self):
+        w, ui = self.wiz(["/dev/nvme0n1", "encrypted-lvm", "64", False, True])
+        w.ask_disk()
+        self.assertEqual(w.cfg.disk.swap_gib, 0)   # 0 = follow the RAM size
+        self.assertIn("64 GiB swap", "\n".join(w.summary_lines()))
 
     def test_escape_keeps_values(self):
         start = config.Config()
         start.system.hostname = "keepme"
         start.user.name = "alice"
-        # pick the SSD, then Esc on every later question: TRIM, VM images, hostname,
-        # timezone region, locale, keymap, user, desktop, build, security, GRUB password
-        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 12 + [wizard.SAVE],
+        # pick the SSD, then Esc on every later question: layout, TRIM, VM images, init,
+        # hostname, timezone region, locale, keymap, user, desktop, build, security, GRUB password
+        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 13 + [wizard.SAVE],
                          cfg=start)
         action, cfg = w.run()
         self.assertEqual(action, wizard.SAVE)
@@ -156,7 +193,7 @@ class WizardTests(unittest.TestCase):
         self.assertTrue(any("user" in p for p in problems))
 
     def test_desktop_with_extras(self):
-        answers = FULL_PASS[:10] + ["kde", True, False, True, True] + FULL_PASS[11:] + [wizard.SAVE]
+        answers = FULL_PASS[:11] + ["kde", True, False, True, True] + FULL_PASS[12:] + [wizard.SAVE]
         w, ui = self.wiz(answers)
         action, cfg = w.run()
         self.assertEqual(cfg.desktop.profile, "kde")

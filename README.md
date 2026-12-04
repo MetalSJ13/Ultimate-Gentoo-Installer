@@ -1,7 +1,7 @@
 # Ultimate Gentoo Installer
 
-Automates a secure, optimized Gentoo installation: LUKS2-encrypted Btrfs with
-Snapper snapshots you can boot from GRUB, sensible hardening defaults, and
+Automates a secure, optimized Gentoo installation: LUKS2-encrypted Btrfs
+(optionally with LVM and swap for hibernation) with Snapper snapshots you can boot from GRUB, sensible hardening defaults, and
 hardware-aware compile settings.
 
 > **Status:** the Python installer (`ugi/`, standard library only) has completed
@@ -20,7 +20,7 @@ cd Ultimate-Gentoo-Installer
 ./ugi.sh                              # guided menu (run as root)
 ```
 
-The guided menu asks for the target disk, init system (OpenRC or systemd),
+The guided menu asks for the target disk and disk layout, init system (OpenRC or systemd),
 hostname, timezone, language, keyboard, user name, desktop, build mode,
 security level and an optional GRUB password, then shows a summary.
 From there you can **install**, do a **dry run** (writes every command to
@@ -70,11 +70,22 @@ GitHub runs all tests and ShellCheck on every pull request.
   | Scheduled snapshots | cron (cronie) | Snapper's systemd timers |
   | Seat/session management | elogind | systemd-logind |
   | Services enabled with | `rc-update` | `systemctl enable` |
-- **Disk:** whole-disk GPT: 1 GiB ESP (`/boot`) + LUKS2 (aes-xts, argon2id).
+- **Disk:** whole-disk GPT with a 1 GiB ESP (`/boot`), then one of three layouts:
+
+  | Layout | Partition 2 holds | Passphrase at boot | Hibernation |
+  |---|---|---|---|
+  | `encrypted` (default) | LUKS2 → Btrfs | yes | no |
+  | `encrypted-lvm` | LUKS2 → LVM: swap volume + Btrfs root volume | yes | yes |
+  | `unencrypted` | Btrfs | no | no |
+
+  LUKS2 uses aes-xts with argon2id. The LVM swap volume defaults to the size
+  of RAM (enough to hibernate) and has a lower priority than zram, so it is
+  only used once zram is full or when hibernating.
 - **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
   `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
 - **Boot:** GRUB on the ESP, kernels unencrypted on `/boot`; the dracut
-  initramfs asks for the passphrase and unlocks the disk (one prompt).
+  initramfs asks for the passphrase, unlocks the disk (one prompt) and, on the
+  LVM layout, activates the volumes and resumes from hibernation.
   **grub-btrfs** adds a "Gentoo snapshots" submenu so you can boot an earlier
   snapshot if an update breaks the system.
 - **Snapshots:** Snapper timeline snapshots plus `ugi-emerge`, a wrapper that
@@ -170,14 +181,12 @@ March 2026 and is now only in an unofficial overlay.
 
 Planned, roughly in this order:
 
-1. **Disk layouts:** encrypted Btrfs (current), encrypted LVM with a swap
-   volume, and unencrypted Btrfs.
-2. **Kernel choice:** `gentoo-kernel-bin` (default), `gentoo-kernel`,
+1. **Kernel choice:** `gentoo-kernel-bin` (default), `gentoo-kernel`,
    `vanilla-kernel`, or manual `gentoo-sources`; a Hardened + SELinux option
    for minimal and server installs.
-3. **Secure Boot** (opt-in), using shim and a Machine Owner Key.
-4. **Hardware extras:** VM guest tools, power-profiles-daemon, periodic TRIM.
-5. **Rust options:** Rust allowed everywhere (default), no Rust in the kernel,
+2. **Secure Boot** (opt-in), using shim and a Machine Owner Key.
+3. **Hardware extras:** VM guest tools, power-profiles-daemon, periodic TRIM.
+4. **Rust options:** Rust allowed everywhere (default), no Rust in the kernel,
    or no Rust at all.
 
 ## License

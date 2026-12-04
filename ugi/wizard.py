@@ -12,7 +12,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from . import config, desktops, disks, render, timezones
-from .config import Config
+from .config import MAX_SWAP_GIB, Config
+from .steps.preflight import MIN_ROOT_GIB
 from .hardware import Hardware
 from .ui import BACK, UI, Option
 
@@ -139,7 +140,7 @@ class Wizard:
         build = "hybrid (binary packages + local builds)" if c.build.mode == "hybrid" else "source (compile everything)"
         return [
             f"Disk:      {c.disk.device or '(not chosen)'}  - WILL BE WIPED",
-            f"           LUKS2 + Btrfs, TRIM through LUKS: {'yes' if c.disk.luks_discard else 'no'}, "
+            f"           {self.layout_summary()}, "
             f"VM-image subvolume: {'yes' if c.disk.libvirt_subvol else 'no'}",
             f"System:    {c.system.hostname}, {c.system.timezone}, {c.system.locale}, keymap {c.system.keymap}, "
             f"{'systemd' if c.system.init == 'systemd' else 'OpenRC'}",
@@ -171,8 +172,24 @@ class Wizard:
         if choice is not BACK:
             self.cfg.disk.device = choice
 
-        chosen = next((d for d in usable if d.path == self.cfg.disk.device), None)
-        if chosen is not None and not chosen.rotational:
+        d = self.cfg.disk
+        layout = self.ui.select("Disk: layout", "How should the disk be set up?", [
+            Option("Encrypted (recommended)", "encrypted",
+                   "LUKS2 + Btrfs; one passphrase at boot protects everything if the computer is lost"),
+            Option("Encrypted with LVM + swap", "encrypted-lvm",
+                   "Like above, plus a swap volume so the computer can hibernate"),
+            Option("Unencrypted", "unencrypted",
+                   "Btrfs only, no passphrase at boot; anyone holding the disk can read it"),
+        ], d.layout)
+        if layout is not BACK:
+            d.layout = layout
+        chosen = next((x for x in usable if x.path == d.device), None)
+        if d.layout == "encrypted-lvm":
+            self.ask_swap(chosen.size // 1024**3 if chosen else None)
+        if d.layout == "unencrypted":
+            d.luks_discard = False   # no LUKS to pass TRIM through; Btrfs discards on its own
+
+        if d.layout != "unencrypted" and chosen is not None and not chosen.rotational:
             self.cfg.disk.luks_discard = _yes_no(
                 self.ui, "Disk: SSD TRIM",
                 "This disk is an SSD. Pass TRIM through the encryption?\n"
@@ -189,6 +206,33 @@ class Wizard:
             "and is left out of system snapshots.",
             self.cfg.disk.libvirt_subvol,
         )
+
+    def ask_swap(self, disk_gib: int | None = None) -> None:
+        d, ram = self.cfg.disk, max(1, -(-self.hw.ram_mib // 1024))
+        limit = MAX_SWAP_GIB if disk_gib is None else max(1, min(MAX_SWAP_GIB, disk_gib - 1 - MIN_ROOT_GIB))
+
+        def check(text: str) -> str | None:
+            if not text.isdigit() or not 1 <= int(text) <= limit:
+                why = "" if limit == MAX_SWAP_GIB else f" (leaves at least {MIN_ROOT_GIB} GiB for the system)"
+                return f"Enter a whole number of GiB between 1 and {limit}{why}."
+            return None
+
+        v = self.ui.text(
+            "Disk: swap size",
+            f"Size of the swap volume in GiB. To hibernate it should be at least the RAM size ({ram} GiB).\n"
+            "Compressed swap in RAM (zram) is still used first; the disk is used when that is full.",
+            str(min(d.swap_gib or ram, limit)), check,
+        )
+        if v is not BACK:
+            d.swap_gib = 0 if int(v) == ram else int(v)
+
+    def layout_summary(self) -> str:
+        d = self.cfg.disk
+        if d.layout == "unencrypted":
+            return "Btrfs, NOT encrypted"
+        text = "LUKS2 + Btrfs" if d.layout == "encrypted" else \
+            f"LUKS2 + LVM (Btrfs + {d.swap_gib or max(1, -(-self.hw.ram_mib // 1024))} GiB swap for hibernation)"
+        return f"{text}, TRIM through LUKS: {'yes' if d.luks_discard else 'no'}"
 
     def ask_system(self) -> None:
         s = self.cfg.system

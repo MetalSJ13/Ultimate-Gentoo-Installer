@@ -92,8 +92,9 @@ def save_log(ctx: Context) -> None:
 def choose_resume(ctx: Context) -> bool:
     if not disk.has_existing_install(ctx):
         return False
-    LOG.warning("%s already contains a LUKS partition (%s).", ctx.disk, ctx.crypt_part)
-    print("  resume - unlock it and continue a previous installation")
+    kind = "an encrypted (LUKS)" if ctx.encrypted else "a Btrfs"
+    LOG.warning("%s already contains %s partition from an earlier install (%s).", ctx.disk, kind, ctx.root_part)
+    print("  resume - " + ("unlock it and " if ctx.encrypted else "") + "continue a previous installation")
     print("  wipe   - destroy everything and start over")
     answer = input("Choice (resume/wipe): ").strip()
     if answer == "resume":
@@ -107,15 +108,14 @@ def install(ctx: Context) -> None:
     preflight.run(ctx)
 
     if choose_resume(ctx):
-        disk.open_luks(ctx)
+        disk.open_storage(ctx)
         disk.mount_all(ctx)
         done = ctx.state.completed()
         LOG.info("Resuming. Completed steps: %s", ", ".join(done) or "none")
     else:
         disk.confirm_wipe(ctx)
         disk.partition(ctx)
-        disk.setup_luks(ctx)
-        disk.setup_btrfs(ctx)
+        disk.setup_storage(ctx)
         disk.mount_all(ctx)
         ctx.state.mark("disk_setup")
 
