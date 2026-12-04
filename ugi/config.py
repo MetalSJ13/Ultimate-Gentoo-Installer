@@ -27,6 +27,7 @@ LOCALE_RE = re.compile(r"^[A-Za-z]{2,3}(_[A-Z]{2})?(@[a-z]+)?\.[A-Za-z0-9-]+$")
 
 @dataclass
 class SystemConfig:
+    init: str = "openrc"          # openrc | systemd
     hostname: str = "gentoo"
     timezone: str = "America/New_York"
     locale: str = "en_US.UTF-8"
@@ -79,6 +80,9 @@ class Config:
         errors: list[str] = []
         s, u, d, b, sec = self.system, self.user, self.disk, self.build, self.security
         from .desktops import CHOICES as DESKTOP_CHOICES
+        from .initsys import NAMES as INIT_NAMES
+        if s.init not in INIT_NAMES:
+            errors.append(f"system.init: must be one of {', '.join(INIT_NAMES)}")
         if self.desktop.profile not in DESKTOP_CHOICES:
             errors.append(f"desktop.profile: must be one of {', '.join(DESKTOP_CHOICES)}")
         if not HOSTNAME_RE.match(s.hostname):
@@ -155,6 +159,7 @@ EXAMPLE = """\
 # Every setting is optional; the values shown are the defaults.
 
 [system]
+init     = "openrc"             # openrc (Gentoo's default) | systemd
 hostname = "gentoo"
 timezone = "America/New_York"   # see /usr/share/zoneinfo
 locale   = "en_US.UTF-8"

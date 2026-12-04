@@ -110,6 +110,11 @@ def _is_live_system(cmdline_path: Path = Path("/proc/cmdline")) -> bool:
     return "cdroot" in cmdline or any(arg.startswith(("cdroot=", "root=live:")) for arg in cmdline)
 
 
+def _installed_init(root: Path = Path("/")) -> str:
+    """systemd if it is the running init (it creates /run/systemd/system), else OpenRC."""
+    return "systemd" if (root / "run/systemd/system").is_dir() else "openrc"
+
+
 def _installed_keymap(root: Path = Path("/")) -> str:
     try:
         for line in (root / "etc/conf.d/keymaps").read_text().splitlines():
@@ -144,6 +149,7 @@ def cmd_profile(args: argparse.Namespace) -> int:
     log.setup(None if dry else Path("/var/log/ugi/profile.log"), verbose=args.verbose, quiet_output=dry)
     cfg = config.Config()
     cfg.system.keymap = _installed_keymap()
+    cfg.system.init = _installed_init()
     cfg.desktop = config.DesktopConfig(
         profile=args.name, browser=not args.no_browser, bluetooth=not args.no_bluetooth,
         printing=args.printing, flatpak=args.flatpak,
@@ -171,8 +177,9 @@ def cmd_profile(args: argparse.Namespace) -> int:
         else:
             sys.stdout.write(text)
         return 0
-    LOG.info("%s is installed. Reboot, or start the login screen now with: rc-service display-manager start",
-             d.title)
+    start = (f"systemctl start {d.display_manager}" if cfg.system.init == "systemd"
+             else "rc-service display-manager start")
+    LOG.info("%s is installed. Reboot, or start the login screen now with: %s", d.title, start)
     if args.printing:
         LOG.info("To manage printers, add your user to the lpadmin group: usermod -aG lpadmin <user>")
     return 0

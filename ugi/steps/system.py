@@ -10,17 +10,9 @@ from ..context import Context
 from ..errors import UgiError
 from ..log import LOG
 
-SERVICES = [
-    ("apparmor", "boot"),
-    ("zram-init", "boot"),
-    ("elogind", "boot"),
-    ("NetworkManager", "default"),
-    ("chronyd", "default"),
-    ("cronie", "default"),
-    ("ufw", "default"),
-    ("grub-btrfsd", "default"),
-    ("nvidia-persistenced", "default"),
-]
+# Logical names, mapped to OpenRC scripts or systemd units by ugi.initsys
+SERVICES = ["apparmor", "zram", "logind", "network", "timesync", "cron", "firewall",
+            "grub-btrfsd", "nvidia", "snapper-timeline", "snapper-cleanup"]
 INCLUDEDIR_RE = re.compile(r"^[@#]includedir\s+/etc/sudoers\.d\s*$", re.MULTILINE)
 USER_GROUPS = ["users", "wheel", "audio", "video", "input", "usb"]
 
@@ -30,6 +22,9 @@ def identity(ctx: Context) -> None:
     run.write_file(t("/etc/hostname"), s.hostname + "\n")
     run.set_kv(t("/etc/conf.d/hostname"), "hostname", s.hostname)
     run.set_kv(t("/etc/conf.d/keymaps"), "keymap", s.keymap)
+    if ctx.init.is_systemd:
+        run.write_file(t("/etc/vconsole.conf"), f"KEYMAP={s.keymap}\n")
+        run.write_file(t("/etc/locale.conf"), f"LANG={s.locale}\n")
     run.write_file(t("/etc/hosts"), render.hosts(s.hostname))
 
 
@@ -48,7 +43,11 @@ def firewall(ctx: Context) -> None:
 
 
 def zram(ctx: Context) -> None:
-    ctx.run.write_file(ctx.target("/etc/conf.d/zram-init"), render.zram_conf(ctx.hw.ram_mib))
+    if ctx.init.is_systemd:
+        from ..initsys import zram_generator_conf
+        ctx.run.write_file(ctx.target("/etc/systemd/zram-generator.conf"), zram_generator_conf())
+    else:
+        ctx.run.write_file(ctx.target("/etc/conf.d/zram-init"), render.zram_conf(ctx.hw.ram_mib))
 
 
 def sysctl(ctx: Context) -> None:
@@ -81,12 +80,27 @@ def sudo(ctx: Context) -> None:
     run.run(["visudo", "-c"], chroot=True)
 
 
-def services(ctx: Context) -> None:
-    for name, runlevel in SERVICES:
-        if ctx.dry_run or ctx.target(f"/etc/init.d/{name}").exists():
-            ctx.run.run(["rc-update", "add", name, runlevel], chroot=True)
+def enable_services(ctx: Context, logical: list[str], check: bool = True) -> None:
+    """Enable services at boot with rc-update or systemctl, skipping ones not installed."""
+    init = ctx.init
+    for name in logical:
+        cmd = init.enable_command(name)
+        if cmd is None:
+            continue
+        path = init.service_file(name)
+        if ctx.dry_run or (path and ctx.target(path).exists()):
+            ctx.run.run(cmd, chroot=True, check=check)
         else:
-            LOG.info("Service '%s' is not installed; not enabled.", name)
+            LOG.info("Service '%s' is not installed; not enabled.", cmd[-2] if not init.is_systemd else cmd[-1])
+
+
+def services(ctx: Context) -> None:
+    if ctx.init.is_systemd:
+        # Handbook: give the system its machine ID and apply systemd's default presets
+        # without disabling anything already configured.
+        ctx.run.run(["systemd-machine-id-setup"], chroot=True)
+        ctx.run.run(["systemctl", "preset-all", "--preset-mode=enable-only"], chroot=True)
+    enable_services(ctx, SERVICES)
 
 
 def users(ctx: Context) -> None:

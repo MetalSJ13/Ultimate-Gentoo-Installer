@@ -109,9 +109,11 @@ def snapper(ctx: Context) -> None:
     t = ctx.target
     run.write_file(t("/usr/local/sbin/ugi-emerge"), render.data_file("ugi-emerge"), mode=0o755)
     run.write_file(t("/usr/local/sbin/ugi-rollback"), render.data_file("ugi-rollback"), mode=0o755)
-    # Timeline snapshots and cleanup (skip themselves if snapper ships its own cron jobs)
-    run.write_file(t("/etc/cron.hourly/ugi-snapper-timeline"), render.data_file("cron-snapper-hourly"), mode=0o755)
-    run.write_file(t("/etc/cron.daily/ugi-snapper-cleanup"), render.data_file("cron-snapper-daily"), mode=0o755)
+    if not ctx.init.is_systemd:
+        # Timeline snapshots and cleanup via cron (skip themselves if snapper ships its own
+        # cron jobs). On systemd, snapper's own timers are enabled with the other services.
+        run.write_file(t("/etc/cron.hourly/ugi-snapper-timeline"), render.data_file("cron-snapper-hourly"), mode=0o755)
+        run.write_file(t("/etc/cron.daily/ugi-snapper-cleanup"), render.data_file("cron-snapper-daily"), mode=0o755)
     run.write_file(t("/etc/profile.d/ugi-snapshot-notice.sh"), render.data_file("profile-snapshot-notice.sh"))
 
 

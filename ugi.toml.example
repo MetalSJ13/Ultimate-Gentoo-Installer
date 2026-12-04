@@ -2,6 +2,7 @@
 # Every setting is optional; the values shown are the defaults.
 
 [system]
+init     = "openrc"             # openrc (Gentoo's default) | systemd
 hostname = "gentoo"
 timezone = "America/New_York"   # see /usr/share/zoneinfo
 locale   = "en_US.UTF-8"

@@ -58,9 +58,9 @@ def make_zoneinfo():
     return d, root
 
 
-# Answers for a full first pass: disk, TRIM, libvirt, hostname, region, city,
+# Answers for a full first pass: disk, TRIM, libvirt, init, hostname, region, city,
 # locale, keymap, user, desktop, build, security, GRUB password
-FULL_PASS = ["/dev/nvme0n1", True, False, "workstation", "Europe", "Berlin",
+FULL_PASS = ["/dev/nvme0n1", True, False, "openrc", "workstation", "Europe", "Berlin",
              "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened", True]
 
 
@@ -132,7 +132,7 @@ class WizardTests(unittest.TestCase):
         start.user.name = "alice"
         # pick the SSD, then Esc on every later question: TRIM, VM images, hostname,
         # timezone region, locale, keymap, user, desktop, build, security, GRUB password
-        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 11 + [wizard.SAVE],
+        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 12 + [wizard.SAVE],
                          cfg=start)
         action, cfg = w.run()
         self.assertEqual(action, wizard.SAVE)
@@ -146,7 +146,7 @@ class WizardTests(unittest.TestCase):
         no_disks = ()
         # no disk question (no disks), then Esc on: hostname, timezone region, locale,
         # keymap, user, desktop, build, security, GRUB password
-        w, ui = self.wiz([BACK] * 9 + [wizard.INSTALL, wizard.SAVE], disks=no_disks)
+        w, ui = self.wiz([BACK] * 10 + [wizard.INSTALL, wizard.SAVE], disks=no_disks)
         action, _ = w.run()
         self.assertEqual(action, wizard.SAVE)
         titles = [t for t, _ in ui.shown]
@@ -156,7 +156,7 @@ class WizardTests(unittest.TestCase):
         self.assertTrue(any("user" in p for p in problems))
 
     def test_desktop_with_extras(self):
-        answers = FULL_PASS[:9] + ["kde", True, False, True, True] + FULL_PASS[10:] + [wizard.SAVE]
+        answers = FULL_PASS[:10] + ["kde", True, False, True, True] + FULL_PASS[11:] + [wizard.SAVE]
         w, ui = self.wiz(answers)
         action, cfg = w.run()
         self.assertEqual(cfg.desktop.profile, "kde")
@@ -200,10 +200,11 @@ class WizardTests(unittest.TestCase):
         self.assertEqual(cfg.security.hardening, "baseline")
 
     def test_nested_timezone_and_typed_locale(self):
-        w, ui = self.wiz(["box", "America", "Argentina/Cordoba", wizard.OTHER, "pt_PT.UTF-8", "us"])
+        w, ui = self.wiz(["systemd", "box", "America", "Argentina/Cordoba", wizard.OTHER, "pt_PT.UTF-8", "us"])
         w.ask_system()
         self.assertEqual(w.cfg.system.timezone, "America/Argentina/Cordoba")
         self.assertEqual(w.cfg.system.locale, "pt_PT.UTF-8")
+        self.assertEqual(w.cfg.system.init, "systemd")
 
     def test_does_not_modify_input_config(self):
         start = config.Config()

@@ -20,7 +20,7 @@ cd Ultimate-Gentoo-Installer
 ./ugi.sh                              # guided menu (run as root)
 ```
 
-The guided menu asks for the target disk, hostname, timezone, language,
+The guided menu asks for the target disk, init system (OpenRC or systemd), hostname, timezone, language,
 keyboard, user name, build mode and security level, then shows a summary.
 From there you can **install**, do a **dry run** (writes every command to
 `plan.sh` without changing anything), or **save** the answers to `ugi.toml`
@@ -58,6 +58,8 @@ GitHub runs all tests and ShellCheck on every pull request.
 
 ## What it sets up
 
+- **Init system:** OpenRC (Gentoo's default) or systemd, chosen in the menu.
+  Services, timers, zram swap and the login screen are set up the right way for each.
 - **Disk:** whole-disk GPT: 1 GiB ESP (`/boot`) + LUKS2 (aes-xts, argon2id).
 - **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
   `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
