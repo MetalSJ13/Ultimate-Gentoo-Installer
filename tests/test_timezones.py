@@ -105,7 +105,7 @@ class WizardTypedTimezoneTests(unittest.TestCase):
         from tests.test_wizard import ScriptedUI
         d, root = fake_zoneinfo()
         with d:
-            ui = ScriptedUI(["box", wizard.OTHER, "chicago", "en_US.UTF-8", "us"])
+            ui = ScriptedUI(["openrc", "box", wizard.OTHER, "chicago", "en_US.UTF-8", "us"])
             w = wizard.Wizard(ui, Config(), Hardware(threads=4, ram_mib=8192, cpu_vendor="amd"),
                               list_disks=lambda: [], zoneinfo=root)
             w.ask_system()
@@ -116,7 +116,7 @@ class WizardTypedTimezoneTests(unittest.TestCase):
         from tests.test_wizard import ScriptedUI
         d, root = fake_zoneinfo()
         with d:
-            ui = ScriptedUI(["box", "US", "Central", "en_US.UTF-8", "us"])
+            ui = ScriptedUI(["openrc", "box", "US", "Central", "en_US.UTF-8", "us"])
             w = wizard.Wizard(ui, Config(), Hardware(threads=4, ram_mib=8192, cpu_vendor="amd"),
                               list_disks=lambda: [], zoneinfo=root)
             w.ask_system()

@@ -27,6 +27,11 @@ class Context:
     extra: dict[str, str] = field(default_factory=dict)
 
     @property
+    def init(self):
+        from .initsys import get
+        return get(self.cfg.system.init)
+
+    @property
     def disk(self) -> str:
         return self.cfg.disk.device
 

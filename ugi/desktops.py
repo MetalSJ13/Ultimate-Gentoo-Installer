@@ -13,7 +13,6 @@ PORTAGE_PLASMA = "default/linux/amd64/23.0/desktop/plasma"
 
 # Every desktop gets these
 COMMON_PACKAGES = [
-    "gui-libs/display-manager-init",
     "media-video/pipewire",
     "media-video/wireplumber",
     "sys-apps/xdg-desktop-portal",
@@ -155,11 +154,14 @@ def x11_keyboard_conf(keymap: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def sway_conf(keymap: str) -> str:
+def sway_conf(keymap: str, systemd: bool = False) -> str:
     layout, variant = xkb_layout(keymap)
     kb = f"input type:keyboard xkb_layout {layout}"
     if variant:
         kb += f"\ninput type:keyboard xkb_variant {variant}"
+    pipewire = ("# PipeWire starts through systemd user units\n" if systemd else
+                "# PipeWire sound on OpenRC (Sway does not run XDG autostart entries)\n"
+                "exec gentoo-pipewire-launcher\n")
     return f"""\
 # Ultimate Gentoo Installer: additions to the default Sway config.
 # /etc/sway/config includes /etc/sway/config.d/*; a copy in ~/.config/sway does too.
@@ -167,9 +169,7 @@ def sway_conf(keymap: str) -> str:
 
 # Make the session environment visible to D-Bus services and desktop portals
 exec dbus-update-activation-environment --all
-# PipeWire sound on OpenRC (Sway does not run XDG autostart entries)
-exec gentoo-pipewire-launcher
-# Notifications and the network applet (shown in the bar's tray)
+{pipewire}# Notifications and the network applet (shown in the bar's tray)
 exec mako
 exec nm-applet --indicator
 """

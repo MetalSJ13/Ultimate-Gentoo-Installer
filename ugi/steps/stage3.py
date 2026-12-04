@@ -9,13 +9,19 @@ from ..errors import UgiError
 from ..log import LOG
 from .preflight import GENTOO_KEY
 
-STAGE3_BASE = "https://distfiles.gentoo.org/releases/amd64/autobuilds/current-stage3-amd64-desktop-openrc"
-STAGE3_INDEX = "latest-stage3-amd64-desktop-openrc.txt"
-STAGE3_RE = re.compile(r"stage3-amd64-desktop-openrc-[0-9TZ]+\.tar\.xz")
+AUTOBUILDS = "https://distfiles.gentoo.org/releases/amd64/autobuilds"
+
+
+def stage3_urls(flavor: str) -> tuple[str, str, re.Pattern[str]]:
+    """(directory URL, index file name, file name pattern) for e.g. 'desktop-openrc'."""
+    return (f"{AUTOBUILDS}/current-stage3-amd64-{flavor}",
+            f"latest-stage3-amd64-{flavor}.txt",
+            re.compile(rf"stage3-amd64-{re.escape(flavor)}-[0-9TZ]+\.tar\.xz"))
 
 
 def run(ctx: Context) -> None:
     ctx.run.comment("Stage3: download, verify, extract")
+    STAGE3_BASE, STAGE3_INDEX, STAGE3_RE = stage3_urls(ctx.init.stage3_flavor)
     work = ctx.target("/.ugi-download")
     gnupg = work / "gnupg"
     env = {"GNUPGHOME": str(gnupg)}

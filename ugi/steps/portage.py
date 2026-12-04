@@ -6,7 +6,11 @@ from .. import render
 from ..context import Context
 from ..log import LOG
 
-PROFILE = "default/linux/amd64/23.0/desktop"
+PROFILE = "default/linux/amd64/23.0/desktop"   # + "/systemd" for systemd
+
+
+def base_profile(ctx: Context) -> str:
+    return PROFILE + ctx.init.profile_suffix
 
 BASE_PACKAGES = [
     "app-admin/sudo",
@@ -16,13 +20,11 @@ BASE_PACKAGES = [
     "app-shells/bash-completion",
     "dev-vcs/git",
     "net-firewall/ufw",
-    "net-misc/chrony",
     "net-misc/networkmanager",
     "net-wireless/iwd",
     "sys-apps/apparmor",
     "sys-apps/apparmor-utils",
     "sys-apps/pciutils",
-    "sys-block/zram-init",
     "sys-boot/efibootmgr",
     "sys-boot/grub",
     "sys-fs/btrfs-progs",
@@ -32,7 +34,6 @@ BASE_PACKAGES = [
     "sys-kernel/dracut",
     "sys-kernel/installkernel",
     "sys-kernel/linux-firmware",
-    "sys-process/cronie",
 ]
 OPTIONAL_PACKAGES = ["sec-policy/apparmor-profiles"]
 
@@ -58,7 +59,7 @@ def sync(ctx: Context) -> None:
 
 def configure(ctx: Context) -> None:
     run, t = ctx.run, ctx.target
-    run.run(["eselect", "profile", "set", PROFILE], chroot=True)
+    run.run(["eselect", "profile", "set", base_profile(ctx)], chroot=True)
 
     run.write_file(t("/etc/portage/package.use/installkernel"), "sys-kernel/installkernel dracut grub\n")
     run.write_file(t("/etc/portage/package.use/networkmanager"), "net-misc/networkmanager iwd -wpa_supplicant\n")
@@ -111,7 +112,7 @@ def world(ctx: Context) -> None:
 
 
 def base_packages(ctx: Context) -> None:
-    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES], chroot=True)
+    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *ctx.init.extra_packages], chroot=True)
     for pkg in OPTIONAL_PACKAGES:
         if ctx.run.run(["emerge", "--noreplace", pkg], chroot=True, check=False) != 0:
             LOG.warning("Could not install optional package %s; continuing.", pkg)

@@ -141,7 +141,8 @@ class Wizard:
             f"Disk:      {c.disk.device or '(not chosen)'}  - WILL BE WIPED",
             f"           LUKS2 + Btrfs, TRIM through LUKS: {'yes' if c.disk.luks_discard else 'no'}, "
             f"VM-image subvolume: {'yes' if c.disk.libvirt_subvol else 'no'}",
-            f"System:    {c.system.hostname}, {c.system.timezone}, {c.system.locale}, keymap {c.system.keymap}",
+            f"System:    {c.system.hostname}, {c.system.timezone}, {c.system.locale}, keymap {c.system.keymap}, "
+            f"{'systemd' if c.system.init == 'systemd' else 'OpenRC'}",
             f"User:      {c.user.name or '(not set)'} (member of wheel, can use sudo)",
             f"Desktop:   {self.desktop_summary()}",
             f"Build:     {build}",
@@ -191,6 +192,12 @@ class Wizard:
 
     def ask_system(self) -> None:
         s = self.cfg.system
+        init = self.ui.select("System: init system", "Which init system should the new system use?", [
+            Option("OpenRC (recommended)", "openrc", "Gentoo's default; simple shell-based service scripts"),
+            Option("systemd", "systemd", "Used by most other distributions; services, timers, logging in one"),
+        ], s.init)
+        if init is not BACK:
+            s.init = init
         v = self.ui.text("System: hostname", "Name of this computer on the network:", s.hostname, validate_hostname)
         if v is not BACK:
             s.hostname = v
