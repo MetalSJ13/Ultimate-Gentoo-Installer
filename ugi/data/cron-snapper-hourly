@@ -1,0 +1,9 @@
+#!/bin/sh
+# Ultimate Gentoo Installer: hourly Snapper timeline snapshot.
+# Skipped if snapper's own cron job is installed, or timelines are turned off.
+[ -e /etc/cron.hourly/suse.de-snapper ] && exit 0
+grep -q '^TIMELINE_CREATE="yes"' /etc/snapper/configs/root 2>/dev/null || exit 0
+snapper --no-dbus -c root create --cleanup-algorithm timeline --description timeline
+# Refresh the GRUB snapshot menu unless the grub-btrfsd daemon already does it
+pgrep -x grub-btrfsd >/dev/null || grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+exit 0

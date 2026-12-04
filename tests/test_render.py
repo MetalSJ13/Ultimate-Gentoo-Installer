@@ -69,7 +69,10 @@ class BootRenderTests(unittest.TestCase):
 
     def test_data_files_present(self):
         for name in ("sysctl-baseline.conf", "sysctl-hardened.conf", "dracut.conf",
-                     "networkmanager.conf", "sudoers", "notmpfs.package.env", "ugi-emerge"):
+                     "networkmanager.conf", "sudoers", "notmpfs.package.env", "ugi-emerge",
+                     "ugi-rollback", "cron-snapper-hourly", "cron-snapper-daily",
+                     "profile-snapshot-notice.sh", "dracut-snapshot-overlay/module-setup.sh",
+                     "dracut-snapshot-overlay/ugi-snapshot-overlay.sh"):
             self.assertTrue(render.data_file(name).strip(), name)
         self.assertIn("kernel.yama.ptrace_scope", render.data_file("sysctl-baseline.conf"))
         self.assertNotIn("panic_on_oops", render.data_file("sysctl-baseline.conf"))

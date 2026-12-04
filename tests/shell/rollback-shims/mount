@@ -1,0 +1,4 @@
+#!/bin/sh
+# subvolid=5 mount -> bind the fake top level; anything else -> real mount
+case "$*" in *subvolid=5*) for last; do :; done; exec /usr/bin/mount --bind "$FAKE_TOP" "$last" ;; esac
+exec /usr/bin/mount "$@"

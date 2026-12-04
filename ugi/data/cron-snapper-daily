@@ -1,0 +1,9 @@
+#!/bin/sh
+# Ultimate Gentoo Installer: daily Snapper cleanup (keeps the limits in
+# /etc/snapper/configs/root). Skipped if snapper's own cron job is installed.
+[ -e /etc/cron.daily/suse.de-snapper ] && exit 0
+snapper --no-dbus -c root cleanup timeline
+snapper --no-dbus -c root cleanup number
+snapper --no-dbus -c root cleanup empty-pre-post
+pgrep -x grub-btrfsd >/dev/null || grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+exit 0
