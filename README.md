@@ -4,13 +4,12 @@ Automates a secure, optimized Gentoo installation: LUKS2-encrypted Btrfs with
 Snapper snapshots you can boot from GRUB, sensible hardening defaults, and
 hardware-aware compile settings.
 
-> **Status: Phase 1 (Python rewrite).** The installer is now a Python program
-> (`ugi/`, standard library only). It installs the same system as the Phase 0
-> Bash scripts, which stay in the repo for reference until the Python version
-> has been tested. **Neither has been tested end to end in a VM yet.** Try it in
-> a virtual machine before using it on real hardware.
+> **Status:** the Python installer (`ugi/`, standard library only) has completed
+> a full install in a VM, booting to a working system. It replaces the earlier
+> Bash scripts. Testing on real hardware is still limited, so keep backups and
+> try it in a virtual machine first.
 
-## Quick start (Python installer)
+## Quick start
 
 Requires official Gentoo install media booted in UEFI mode. Python 3.11+ is
 already on the media because Portage needs it.
@@ -58,7 +57,7 @@ Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
   sysctl hardening, ufw (deny incoming), iwd with MAC randomization,
   sudo for `wheel`, zram swap. An opt-in **hardened** tier adds more.
 - **Resumable:** progress is stored on the target disk. If something fails, fix
-  it and re-run the script on the same disk; choose `resume` to continue.
+  it and run the same `install` command again; choose `resume` to continue.
 - **Logged:** `/tmp/ugi-install.log` on the live system, copied to
   `/var/log/ugi/install.log` on the new system.
 
@@ -67,21 +66,13 @@ Developers: `python3 -m unittest discover -s tests -t .` runs the test suite
 - Official Gentoo install media (minimal or LiveGUI), booted in **UEFI** mode.
 - x86-64 CPU, at least 40 GiB disk, working network.
 
-## Usage (Phase 0 Bash scripts, legacy)
+## After installing
 
-```bash
-git clone https://github.com/MetalSJ13/Ultimate-Gentoo-Installer.git
-cd Ultimate-Gentoo-Installer
-cp ugi.conf.example ugi.conf     # optional: edit timezone, locale, user, ...
-lsblk                            # find your target disk
-./gentoo-auto.sh /dev/nvme0n1    # as root; THIS WIPES THE WHOLE DISK
-```
-
-You will be asked to confirm the wipe, choose a disk passphrase, and set the
+The install asks you to confirm the wipe, choose a disk passphrase, and set the
 root and user passwords. Everything else runs unattended.
 
-After rebooting, keep using `ugi-emerge` instead of `emerge` for updates if you
-want a snapshot pair around each update:
+Use `ugi-emerge` instead of `emerge` for updates if you want a snapshot pair
+around each update:
 
 ```bash
 sudo ugi-emerge -uDN @world
