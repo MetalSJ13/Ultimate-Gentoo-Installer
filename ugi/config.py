@@ -18,6 +18,11 @@ from .errors import UgiError
 
 BUILD_MODES = ("hybrid", "source")
 HARDENING_LEVELS = ("baseline", "hardened")
+# encrypted:     LUKS2 -> Btrfs
+# encrypted-lvm: LUKS2 -> LVM -> Btrfs root volume + swap volume (hibernation)
+# unencrypted:   Btrfs directly on the partition
+DISK_LAYOUTS = ("encrypted", "encrypted-lvm", "unencrypted")
+MAX_SWAP_GIB = 1024
 
 HOSTNAME_RE = re.compile(r"^(?!-)[A-Za-z0-9-]{1,63}(?<!-)$")
 USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}$")
@@ -51,6 +56,8 @@ class DesktopConfig:
 @dataclass
 class DiskConfig:
     device: str = ""  # e.g. /dev/nvme0n1; may also be given on the command line
+    layout: str = "encrypted"     # see DISK_LAYOUTS
+    swap_gib: int = 0             # encrypted-lvm only; 0 = same as RAM (enough to hibernate)
     esp_size_mib: int = 1024
     luks_discard: bool = False
     libvirt_subvol: bool = True
@@ -99,6 +106,10 @@ class Config:
             errors.append("user.name: 'root' cannot be used as the user account")
         if d.device and not d.device.startswith("/dev/"):
             errors.append(f"disk.device: {d.device!r} must be a /dev path")
+        if d.layout not in DISK_LAYOUTS:
+            errors.append(f"disk.layout: must be one of {', '.join(DISK_LAYOUTS)}")
+        if not 0 <= d.swap_gib <= MAX_SWAP_GIB:
+            errors.append(f"disk.swap_gib: must be between 0 (same as RAM) and {MAX_SWAP_GIB}")
         if not 512 <= d.esp_size_mib <= 8192:
             errors.append("disk.esp_size_mib: must be between 512 and 8192")
         if b.mode not in BUILD_MODES:
@@ -177,9 +188,15 @@ flatpak = false                 # Flatpak with the Flathub repository
 
 [disk]
 device = ""                     # e.g. "/dev/nvme0n1" (THE WHOLE DISK IS WIPED)
+# "encrypted":     LUKS2-encrypted Btrfs (recommended)
+# "encrypted-lvm": LUKS2 -> LVM with a Btrfs root volume and a swap volume,
+#                  so the system can hibernate
+# "unencrypted":   plain Btrfs, no passphrase at boot
+layout = "encrypted"
+swap_gib = 0                    # encrypted-lvm only: swap volume size; 0 = same as RAM
 esp_size_mib = 1024             # holds GRUB, kernels and initramfs
-luks_discard = false            # true = pass SSD TRIM through LUKS (faster SSD,
-                                # reveals which blocks are in use)
+luks_discard = false            # encrypted layouts: pass SSD TRIM through LUKS
+                                # (faster SSD, reveals which blocks are in use)
 libvirt_subvol = true           # separate no-CoW subvolume for VM images
 
 [build]

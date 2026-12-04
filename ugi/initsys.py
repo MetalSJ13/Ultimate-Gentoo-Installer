@@ -61,6 +61,7 @@ OPENRC = InitSystem(
     services={
         "apparmor": ("apparmor", "boot"),
         "zram": ("zram-init", "boot"),
+        "lvm": ("lvm", "boot"),
         "logind": ("elogind", "boot"),
         "network": ("NetworkManager", "default"),
         "timesync": ("chronyd", "default"),
@@ -85,6 +86,7 @@ SYSTEMD = InitSystem(
     services={
         "apparmor": "apparmor.service",
         "zram": None,                       # zram-generator creates the swap unit at boot
+        "lvm": None,                        # udev activates the volumes
         "logind": None,                     # systemd-logind is part of systemd
         "network": "NetworkManager.service",
         "timesync": "systemd-timesyncd.service",

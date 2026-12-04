@@ -14,10 +14,16 @@ from ..log import LOG
 
 GENTOO_KEY = "/usr/share/openpgp-keys/gentoo-release.asc"
 REQUIRED_TOOLS = [
-    "parted", "wipefs", "mkfs.vfat", "mkfs.btrfs", "btrfs", "cryptsetup", "curl",
+    "parted", "wipefs", "mkfs.vfat", "mkfs.btrfs", "btrfs", "curl",
     "gpg", "tar", "xz", "partprobe", "udevadm", "blkid", "lsblk", "chroot", "mount",
 ]
+LAYOUT_TOOLS = {
+    "encrypted": ["cryptsetup"],
+    "encrypted-lvm": ["cryptsetup", "pvcreate", "vgcreate", "lvcreate", "vgchange", "mkswap"],
+    "unencrypted": [],
+}
 MIN_DISK_GIB = 40
+MIN_ROOT_GIB = 30   # left for Btrfs after the ESP and (LVM layout) the swap volume
 
 
 def _fail(problems: list[str], dry_run: bool, msg: str) -> None:
@@ -54,10 +60,13 @@ def run(ctx: Context) -> None:
             gib = 0
         if gib < MIN_DISK_GIB:
             _fail(problems, dry, f"{disk} is {gib} GiB; at least {MIN_DISK_GIB} GiB is required.")
+        elif ctx.lvm and gib - ctx.swap_gib() - 1 < MIN_ROOT_GIB:
+            _fail(problems, dry, f"A {ctx.swap_gib()} GiB swap volume leaves less than {MIN_ROOT_GIB} GiB "
+                                 f"for the system on {disk} ({gib} GiB). Set a smaller [disk] swap_gib.")
         if _holds_live_medium(ctx, disk):
             _fail(problems, dry, f"{disk} holds the live installation medium.")
 
-    missing = [t for t in REQUIRED_TOOLS if shutil.which(t) is None]
+    missing = [t for t in REQUIRED_TOOLS + LAYOUT_TOOLS[ctx.layout] if shutil.which(t) is None]
     if missing:
         _fail(problems, dry, f"Missing tools on the live system: {', '.join(missing)}")
     if not Path(GENTOO_KEY).is_file():

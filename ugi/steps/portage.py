@@ -112,7 +112,12 @@ def world(ctx: Context) -> None:
 
 
 def base_packages(ctx: Context) -> None:
-    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *ctx.init.extra_packages], chroot=True)
+    extra = list(ctx.init.extra_packages)
+    if ctx.lvm:
+        # USE=lvm builds the LVM tools, not only device-mapper
+        ctx.run.write_file(ctx.target("/etc/portage/package.use/lvm2"), "sys-fs/lvm2 lvm\n")
+        extra.append("sys-fs/lvm2")
+    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *extra], chroot=True)
     for pkg in OPTIONAL_PACKAGES:
         if ctx.run.run(["emerge", "--noreplace", pkg], chroot=True, check=False) != 0:
             LOG.warning("Could not install optional package %s; continuing.", pkg)
