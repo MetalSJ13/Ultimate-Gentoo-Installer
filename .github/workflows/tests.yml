@@ -1,0 +1,61 @@
+# Runs the test suite on every pull request and on pushes to main.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 is the oldest version the installer supports (tomllib)
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Run unit and dry-run tests
+        run: python -m unittest discover -s tests -t . -v
+
+  shell:
+    name: Mount-based shell tests (root)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Snapshot overlay hook and ugi-rollback
+        # These bind-mount, mount tmpfs and overlayfs, so they need root
+        run: sudo python3 -m unittest tests.test_shell -v
+
+  lint:
+    name: Shell script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check
+        run: |
+          for f in ugi.sh ugi/data/ugi-emerge ugi/data/ugi-rollback \
+                   ugi/data/dracut-snapshot-overlay/module-setup.sh tests/shell/*.sh; do
+            bash -n "$f"
+          done
+          for f in ugi/data/cron-snapper-hourly ugi/data/cron-snapper-daily \
+                   ugi/data/profile-snapshot-notice.sh \
+                   ugi/data/dracut-snapshot-overlay/ugi-snapshot-overlay.sh; do
+            sh -n "$f"
+          done
+      - name: ShellCheck (errors only)
+        run: |
+          shellcheck --version
+          shellcheck -S error ugi.sh ugi/data/ugi-emerge ugi/data/ugi-rollback \
+            ugi/data/cron-snapper-hourly ugi/data/cron-snapper-daily \
+            ugi/data/profile-snapshot-notice.sh \
+            ugi/data/dracut-snapshot-overlay/*.sh tests/shell/*.sh
