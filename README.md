@@ -126,9 +126,29 @@ when no installed kernel matches the snapshot at all.
 
 ## Desktop environments
 
-`post-desktop.sh` is the original desktop installer and **has not been
-updated yet**. It will be replaced by desktop profiles (KDE Plasma, Xfce, MATE,
-Sway, Hyprland) in a later phase.
+Pick one in the guided menu, or add one to an installed system later:
+
+```bash
+./ugi.sh profile list
+sudo ./ugi.sh profile apply kde                    # or xfce, mate, sway
+sudo ./ugi.sh profile apply sway --printing --flatpak
+./ugi.sh profile apply xfce --dry-run              # just show the commands
+```
+
+| Desktop | Login screen | Notes |
+|---|---|---|
+| KDE Plasma | SDDM | Uses Gentoo's `desktop/plasma` profile; Konsole, Dolphin, Kate, Ark, Gwenview, Okular, Spectacle |
+| Xfce | LightDM | Xfce terminal, panel plugins for sound and the Whisker menu |
+| MATE | LightDM | Full MATE desktop |
+| Sway | LightDM | foot terminal, mako notifications, swaylock/swayidle, screenshots (grim + slurp) |
+
+Every desktop gets PipeWire sound (started automatically on OpenRC), the
+NetworkManager applet, desktop portals, Noto and DejaVu fonts, and your keyboard
+layout. Optional extras: Firefox (Mozilla's prebuilt build, on by default),
+Bluetooth (on by default), printing with CUPS, and Flatpak with Flathub.
+
+Hyprland is not offered: it was removed from Gentoo's main repository in
+March 2026 and is now only in an unofficial overlay.
 
 ## Credits
 

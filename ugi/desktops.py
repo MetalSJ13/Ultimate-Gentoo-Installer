@@ -1,0 +1,218 @@
+"""Desktop profiles: what each desktop installs and how it is set up.
+
+All packages come from Gentoo's main repository. Hyprland is deferred: it
+left the main tree in March 2026 and is only in an unofficial overlay.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+PORTAGE_DESKTOP = "default/linux/amd64/23.0/desktop"
+PORTAGE_PLASMA = "default/linux/amd64/23.0/desktop/plasma"
+
+# Every desktop gets these
+COMMON_PACKAGES = [
+    "gui-libs/display-manager-init",
+    "media-video/pipewire",
+    "media-video/wireplumber",
+    "sys-apps/xdg-desktop-portal",
+    "x11-misc/xdg-user-dirs",
+    "media-fonts/noto",
+    "media-fonts/noto-emoji",
+    "media-fonts/dejavu",
+]
+
+# PipeWire as the sound server (Gentoo news item 2022-07-29-pipewire-sound-server)
+COMMON_USE = [
+    "media-video/pipewire sound-server",
+    "media-sound/pulseaudio -daemon",
+]
+
+BROWSER_PACKAGES = ["www-client/firefox-bin"]          # prebuilt by Mozilla: no multi-hour compile
+BLUETOOTH_PACKAGES = ["net-wireless/bluez"]
+BLUETOOTH_GTK_UI = ["net-wireless/blueman"]            # KDE has its own (bluedevil, via plasma-meta)
+PRINTING_PACKAGES = ["net-print/cups"]
+PRINTING_OPTIONAL = ["net-print/cups-filters"]
+FLATPAK_PACKAGES = ["sys-apps/flatpak"]
+FLATHUB_URL = "https://dl.flathub.org/repo/flathub.flatpakrepo"
+
+LIGHTDM_PACKAGES = ["x11-misc/lightdm", "x11-misc/lightdm-gtk-greeter"]
+
+
+@dataclass(frozen=True)
+class Desktop:
+    name: str
+    title: str
+    description: str
+    portage_profile: str
+    display_manager: str                   # "sddm" | "lightdm"
+    packages: list[str]
+    optional: list[str] = field(default_factory=list)   # best effort: install failure only warns
+    package_use: list[str] = field(default_factory=list)
+    session: str = ""                      # LightDM session name (/usr/share/{x,wayland-}sessions/<name>.desktop)
+    gtk_extras: bool = True                # needs nm-applet / blueman / GTK portal
+    wayland_only: bool = False
+
+
+DESKTOPS: dict[str, Desktop] = {
+    "kde": Desktop(
+        name="kde",
+        title="KDE Plasma",
+        description="Full-featured, Windows-like desktop (Wayland). Login screen: SDDM.",
+        portage_profile=PORTAGE_PLASMA,
+        display_manager="sddm",
+        packages=[
+            "kde-plasma/plasma-meta",
+            "kde-apps/konsole",
+            "kde-apps/dolphin",
+            "kde-apps/kate",
+            "kde-apps/ark",
+            "kde-apps/gwenview",
+            "kde-apps/okular",
+            "kde-apps/spectacle",
+        ],
+        gtk_extras=False,
+    ),
+    "xfce": Desktop(
+        name="xfce",
+        title="Xfce",
+        description="Light, traditional desktop (X11). Login screen: LightDM.",
+        portage_profile=PORTAGE_DESKTOP,
+        display_manager="lightdm",
+        packages=["xfce-base/xfce4-meta", "x11-terms/xfce4-terminal", *LIGHTDM_PACKAGES],
+        optional=["xfce-extra/xfce4-pulseaudio-plugin", "xfce-extra/xfce4-whiskermenu-plugin",
+                  "app-editors/mousepad"],
+        session="xfce",
+    ),
+    "mate": Desktop(
+        name="mate",
+        title="MATE",
+        description="Classic GNOME 2-style desktop (X11). Login screen: LightDM.",
+        portage_profile=PORTAGE_DESKTOP,
+        display_manager="lightdm",
+        packages=["mate-base/mate", *LIGHTDM_PACKAGES],
+        session="mate",
+    ),
+    "sway": Desktop(
+        name="sway",
+        title="Sway",
+        description="Keyboard-driven tiling Wayland compositor (i3-compatible). Login screen: LightDM.",
+        portage_profile=PORTAGE_DESKTOP,
+        display_manager="lightdm",
+        packages=[
+            "gui-wm/sway", "gui-apps/foot", "gui-apps/mako", "gui-apps/swaylock", "gui-apps/swayidle",
+            "gui-apps/swaybg", "gui-apps/grim", "gui-apps/slurp", "gui-apps/wl-clipboard",
+            "gui-libs/xdg-desktop-portal-wlr", *LIGHTDM_PACKAGES,
+        ],
+        optional=["gui-apps/wmenu"],
+        package_use=["gui-wm/sway tray wallpapers"],
+        session="sway",
+        wayland_only=True,
+    ),
+}
+
+NAMES = tuple(DESKTOPS)
+CHOICES = ("none", *NAMES)
+
+
+def get(name: str) -> Desktop | None:
+    return DESKTOPS.get(name)
+
+
+# Console keymap (/etc/conf.d/keymaps) -> X11/Wayland XKB layout and variant
+_XKB_SPECIAL = {
+    "uk": ("gb", ""),
+    "br-abnt2": ("br", ""),
+    "dvorak": ("us", "dvorak"),
+    "colemak": ("us", "colemak"),
+    "sg": ("ch", ""),
+    "fr_CH": ("ch", "fr"),
+    "jp106": ("jp", ""),
+}
+
+
+def xkb_layout(keymap: str) -> tuple[str, str]:
+    """('de', '') for 'de-latin1', ('gb', '') for 'uk', ('us', 'dvorak') for 'dvorak'."""
+    if keymap in _XKB_SPECIAL:
+        return _XKB_SPECIAL[keymap]
+    base = keymap.split("-", 1)[0].split("_", 1)[0].lower()
+    return (base or "us"), ""
+
+
+def x11_keyboard_conf(keymap: str) -> str:
+    layout, variant = xkb_layout(keymap)
+    lines = [
+        "# Generated by Ultimate Gentoo Installer: keyboard layout for X11 sessions and the login screen",
+        'Section "InputClass"',
+        '    Identifier "system-keyboard"',
+        '    MatchIsKeyboard "on"',
+        f'    Option "XkbLayout" "{layout}"',
+    ]
+    if variant:
+        lines.append(f'    Option "XkbVariant" "{variant}"')
+    lines.append("EndSection")
+    return "\n".join(lines) + "\n"
+
+
+def sway_conf(keymap: str) -> str:
+    layout, variant = xkb_layout(keymap)
+    kb = f"input type:keyboard xkb_layout {layout}"
+    if variant:
+        kb += f"\ninput type:keyboard xkb_variant {variant}"
+    return f"""\
+# Ultimate Gentoo Installer: additions to the default Sway config.
+# /etc/sway/config includes /etc/sway/config.d/*; a copy in ~/.config/sway does too.
+{kb}
+
+# Make the session environment visible to D-Bus services and desktop portals
+exec dbus-update-activation-environment --all
+# PipeWire sound on OpenRC (Sway does not run XDG autostart entries)
+exec gentoo-pipewire-launcher
+# Notifications and the network applet (shown in the bar's tray)
+exec mako
+exec nm-applet --indicator
+"""
+
+
+def lightdm_conf(session: str) -> str:
+    return f"""\
+# Ultimate Gentoo Installer
+[Seat:*]
+greeter-session=lightdm-gtk-greeter
+user-session={session}
+"""
+
+
+def package_use_lines(desktop: Desktop, bluetooth: bool, printing: bool) -> list[str]:
+    lines = list(COMMON_USE) + list(desktop.package_use)
+    if bluetooth:
+        lines.append("*/* bluetooth")
+    if printing:
+        lines.append("*/* cups")
+    return lines
+
+
+def package_sets(desktop: Desktop, browser: bool, bluetooth: bool, printing: bool,
+                 flatpak: bool) -> tuple[list[str], list[str]]:
+    """(required packages, optional packages) for a desktop and its extras."""
+    required = list(COMMON_PACKAGES) + list(desktop.packages)
+    optional = list(desktop.optional)
+    if desktop.gtk_extras:
+        required += ["gnome-extra/nm-applet", "sys-apps/xdg-desktop-portal-gtk"]
+    if browser:
+        required += BROWSER_PACKAGES
+    if bluetooth:
+        required += BLUETOOTH_PACKAGES
+        if desktop.gtk_extras:
+            optional += BLUETOOTH_GTK_UI
+    if printing:
+        required += PRINTING_PACKAGES
+        optional += PRINTING_OPTIONAL
+    if flatpak:
+        required += FLATPAK_PACKAGES
+    # keep order, drop duplicates
+    seen: set[str] = set()
+    required = [p for p in required if not (p in seen or seen.add(p))]
+    optional = [p for p in optional if not (p in seen or seen.add(p))]
+    return required, optional
