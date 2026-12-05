@@ -81,6 +81,12 @@ GitHub runs all tests and ShellCheck on every pull request.
   LUKS2 uses aes-xts with argon2id. The LVM swap volume defaults to the size
   of RAM (enough to hibernate) and has a lower priority than zram, so it is
   only used once zram is full or when hibernating.
+
+  > **Hibernation status: not yet confirmed.** In testing so far (a UEFI
+  > virtual machine), the session is saved and restored, but the VM restarts
+  > a moment after resuming. VMs are known to be unreliable for hibernation;
+  > it still needs testing on real hardware. Everything else about the LVM
+  > layout (booting, volumes, swap) works.
 - **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
   `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
 - **Boot:** GRUB on the ESP, kernels unencrypted on `/boot`; the dracut
