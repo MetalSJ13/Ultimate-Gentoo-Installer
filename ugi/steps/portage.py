@@ -63,6 +63,10 @@ def configure(ctx: Context) -> None:
 
     run.write_file(t("/etc/portage/package.use/installkernel"), "sys-kernel/installkernel dracut grub\n")
     run.write_file(t("/etc/portage/package.use/networkmanager"), "net-misc/networkmanager iwd -wpa_supplicant\n")
+    if ctx.lvm:
+        # The stage3 already has lvm2 built with USE=-lvm (device-mapper only, Gentoo's
+        # default since 2023). Set the flag before the @world update so --newuse rebuilds it.
+        run.write_file(t("/etc/portage/package.use/lvm2"), LVM2_USE)
     if "nvidia" in ctx.hw.video_cards:
         run.write_file(t("/etc/portage/package.license/nvidia"), "x11-drivers/nvidia-drivers NVIDIA-r2 NVIDIA-2023\n")
     if ctx.hw.cpu_vendor == "intel":
@@ -111,8 +115,26 @@ def world(ctx: Context) -> None:
     ctx.run.run(["emerge", "--update", "--deep", "--newuse", "@world"], chroot=True)
 
 
+LVM2_USE = "sys-fs/lvm2 lvm\n"
+
+
+def ensure_lvm_tools(ctx: Context) -> None:
+    """Make sure lvm2 is built with USE=lvm before dracut needs the lvm command.
+
+    `emerge --noreplace` never rebuilds an installed package, so the flag alone is not
+    enough. --changed-use rebuilds only if the flags differ, so this is cheap to repeat
+    (and lets installs that started with an older installer version resume)."""
+    if not ctx.lvm:
+        return
+    ctx.run.write_file(ctx.target("/etc/portage/package.use/lvm2"), LVM2_USE)
+    ctx.run.run(["emerge", "--oneshot", "--changed-use", "sys-fs/lvm2"], chroot=True)
+
+
 def base_packages(ctx: Context) -> None:
-    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *ctx.init.extra_packages], chroot=True)
+    extra = list(ctx.init.extra_packages)
+    if ctx.lvm:
+        extra.append("sys-fs/lvm2")   # recorded in @world so it is never removed
+    ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *extra], chroot=True)
     for pkg in OPTIONAL_PACKAGES:
         if ctx.run.run(["emerge", "--noreplace", pkg], chroot=True, check=False) != 0:
             LOG.warning("Could not install optional package %s; continuing.", pkg)

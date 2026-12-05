@@ -68,7 +68,7 @@ class BootRenderTests(unittest.TestCase):
         self.assertIn("luks,discard", render.crypttab("root", "U", True))
 
     def test_data_files_present(self):
-        for name in ("sysctl-baseline.conf", "sysctl-hardened.conf", "dracut.conf",
+        for name in ("sysctl-baseline.conf", "sysctl-hardened.conf",
                      "networkmanager.conf", "sudoers", "notmpfs.package.env", "ugi-emerge",
                      "ugi-rollback", "cron-snapper-hourly", "cron-snapper-daily",
                      "profile-snapshot-notice.sh", "dracut-snapshot-overlay/module-setup.sh",

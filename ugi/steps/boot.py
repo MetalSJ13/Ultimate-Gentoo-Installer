@@ -2,28 +2,31 @@
 
 Boot design: GRUB and kernels live on the unencrypted ESP mounted at /boot.
 GRUB never touches the encrypted disk; the dracut initramfs asks for the
-passphrase and unlocks LUKS2 (argon2id). grub-btrfs adds a snapshot submenu.
+passphrase, unlocks LUKS2 (argon2id) and, on the LVM layout, activates the
+volumes. grub-btrfs adds a snapshot submenu.
 """
 
 from __future__ import annotations
 
 from .. import render
-from ..context import BTRFS_OPTS, MAPPER_NAME, Context
+from ..context import BTRFS_OPTS, VG_NAME, Context
 from ..log import LOG
-from . import disk
+from . import disk, portage
 
 
 def fstab(ctx: Context) -> None:
     run, t = ctx.run, ctx.target
-    root_uuid = disk.uuid(ctx, ctx.mapper, "ROOT_UUID")
+    root_uuid = disk.uuid(ctx, ctx.root_dev, "ROOT_UUID")
     efi_uuid = disk.uuid(ctx, ctx.efi_part, "EFI_UUID")
-    crypt_uuid = disk.uuid(ctx, ctx.crypt_part, "CRYPT_UUID")
     uid = run.output(["id", "-u", "portage"], chroot=True, placeholder="250")
     gid = run.output(["id", "-g", "portage"], chroot=True, placeholder="250")
     libvirt = ctx.cfg.disk.libvirt_subvol
 
-    run.write_file(t("/etc/fstab"), render.fstab(root_uuid, efi_uuid, BTRFS_OPTS, libvirt, uid, gid))
-    run.write_file(t("/etc/crypttab"), render.crypttab(MAPPER_NAME, crypt_uuid, ctx.cfg.disk.luks_discard))
+    swap = ctx.swap_dev if ctx.lvm else None
+    run.write_file(t("/etc/fstab"), render.fstab(root_uuid, efi_uuid, BTRFS_OPTS, libvirt, uid, gid, swap))
+    if ctx.encrypted:
+        crypt_uuid = disk.uuid(ctx, ctx.root_part, "CRYPT_UUID")
+        run.write_file(t("/etc/crypttab"), render.crypttab(ctx.crypt_name, crypt_uuid, ctx.cfg.disk.luks_discard))
     if libvirt:
         run.run(["chattr", "+C", str(t("/var/lib/libvirt/images"))], check=False)
 
@@ -39,10 +42,12 @@ def dracut(ctx: Context) -> None:
     for name in ("module-setup.sh", "ugi-snapshot-overlay.sh"):
         run.write_file(t(f"{DRACUT_MODULE_DIR}/{name}"),
                        render.data_file(f"dracut-snapshot-overlay/{name}"), mode=0o755)
-    run.write_file(t("/etc/dracut.conf.d/10-ugi.conf"), render.data_file("dracut.conf"))
+    run.write_file(t("/etc/dracut.conf.d/10-ugi.conf"), render.dracut_conf(ctx.layout))
 
 
 def microcode(ctx: Context) -> None:
+    # Installing microcode (or a kernel) rebuilds the initramfs, which needs the lvm command
+    portage.ensure_lvm_tools(ctx)
     if ctx.hw.cpu_vendor == "intel":
         ctx.run.run(["emerge", "--noreplace", "sys-firmware/intel-microcode"], chroot=True)
     elif ctx.hw.cpu_vendor == "amd":
@@ -52,8 +57,8 @@ def microcode(ctx: Context) -> None:
 
 
 def grub_defaults(ctx: Context) -> None:
-    crypt_uuid = disk.uuid(ctx, ctx.crypt_part, "CRYPT_UUID")
-    linux, default = render.kernel_cmdline(ctx.cfg, crypt_uuid)
+    crypt_uuid = disk.uuid(ctx, ctx.root_part, "CRYPT_UUID") if ctx.encrypted else None
+    linux, default = render.kernel_cmdline(ctx.cfg, crypt_uuid, VG_NAME)
     grub = ctx.target("/etc/default/grub")
     ctx.run.set_kv(grub, "GRUB_DISTRIBUTOR", "Gentoo")
     ctx.run.set_kv(grub, "GRUB_CMDLINE_LINUX", linux)
