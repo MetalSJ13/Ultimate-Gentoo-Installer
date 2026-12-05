@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .. import render
+from .. import kernels, render
 from ..context import Context
 from ..log import LOG
 
@@ -63,6 +63,7 @@ def configure(ctx: Context) -> None:
 
     run.write_file(t("/etc/portage/package.use/installkernel"), "sys-kernel/installkernel dracut grub\n")
     run.write_file(t("/etc/portage/package.use/networkmanager"), "net-misc/networkmanager iwd -wpa_supplicant\n")
+    kernel_config(ctx)
     if ctx.lvm:
         # The stage3 already has lvm2 built with USE=-lvm (device-mapper only, Gentoo's
         # default since 2023). Set the flag before the @world update so --newuse rebuilds it.
@@ -116,6 +117,26 @@ def world(ctx: Context) -> None:
 
 
 LVM2_USE = "sys-fs/lvm2 lvm\n"
+
+
+def kernel_config(ctx: Context) -> None:
+    """Portage settings for the chosen kernel, written before anything can pull one in."""
+    k = kernels.get(ctx.cfg.build.kernel)
+    run, t = ctx.run, ctx.target
+    # Mask the other distribution kernels so a dependency on virtual/dist-kernel can
+    # only ever resolve to the chosen one (or to none, for a manual kernel).
+    others = [p for p in kernels.DIST_PACKAGES if p != k.package]
+    run.write_file(t("/etc/portage/package.mask/ugi-kernel"),
+                   "# Kernel chosen in the installer: " + k.name + "\n" + "\n".join(others) + "\n")
+    if k.keyword:
+        run.write_file(t("/etc/portage/package.accept_keywords/ugi-kernel"), f"{k.package} {k.keyword}\n")
+    use = []
+    if k.hardened_flag and ctx.cfg.security.hardening == "hardened":
+        use.append("hardened")          # Kernel Self Protection Project recommended options
+    if not k.dist:
+        use.append("symlink")           # point /usr/src/linux at the installed sources
+    if use:
+        run.write_file(t("/etc/portage/package.use/ugi-kernel"), f"{k.package} {' '.join(use)}\n")
 
 
 def ensure_lvm_tools(ctx: Context) -> None:

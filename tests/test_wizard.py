@@ -59,9 +59,9 @@ def make_zoneinfo():
 
 
 # Answers for a full first pass: disk, layout, TRIM, libvirt, init, hostname, region, city,
-# locale, keymap, user, desktop, build, security, GRUB password
+# locale, keymap, user, desktop, build, kernel, security, GRUB password
 FULL_PASS = ["/dev/nvme0n1", "encrypted", True, False, "openrc", "workstation", "Europe", "Berlin",
-             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "hardened", True]
+             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "gentoo-kernel-bin", "hardened", True]
 
 
 class WizardTests(unittest.TestCase):
@@ -168,8 +168,8 @@ class WizardTests(unittest.TestCase):
         start.system.hostname = "keepme"
         start.user.name = "alice"
         # pick the SSD, then Esc on every later question: layout, TRIM, VM images, init,
-        # hostname, timezone region, locale, keymap, user, desktop, build, security, GRUB password
-        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 13 + [wizard.SAVE],
+        # hostname, timezone region, locale, keymap, user, desktop, build, kernel, security, GRUB password
+        w, ui = self.wiz(["/dev/nvme0n1"] + [BACK] * 14 + [wizard.SAVE],
                          cfg=start)
         action, cfg = w.run()
         self.assertEqual(action, wizard.SAVE)
@@ -182,8 +182,8 @@ class WizardTests(unittest.TestCase):
         # skip everything, try to install, get told why, then save instead
         no_disks = ()
         # no disk question (no disks), then Esc on: hostname, timezone region, locale,
-        # keymap, user, desktop, build, security, GRUB password
-        w, ui = self.wiz([BACK] * 10 + [wizard.INSTALL, wizard.SAVE], disks=no_disks)
+        # keymap, user, desktop, build, kernel, security, GRUB password
+        w, ui = self.wiz([BACK] * 11 + [wizard.INSTALL, wizard.SAVE], disks=no_disks)
         action, _ = w.run()
         self.assertEqual(action, wizard.SAVE)
         titles = [t for t, _ in ui.shown]

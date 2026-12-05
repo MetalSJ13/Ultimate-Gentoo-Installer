@@ -11,7 +11,7 @@ import copy
 from collections.abc import Callable
 from pathlib import Path
 
-from . import config, desktops, disks, render, timezones
+from . import config, desktops, disks, kernels, render, timezones
 from .config import MAX_SWAP_GIB, Config
 from .steps.preflight import MIN_ROOT_GIB
 from .hardware import Hardware
@@ -147,11 +147,23 @@ class Wizard:
             f"User:      {c.user.name or '(not set)'} (member of wheel, can use sudo)",
             f"Desktop:   {self.desktop_summary()}",
             f"Build:     {build}",
+            f"Kernel:    {self.kernel_summary()}",
             f"Security:  {c.security.hardening}"
             + (", GRUB editor password" if c.security.grub_password else ""),
             f"Hardware:  {hw.threads} threads, {hw.ram_gib} GiB RAM, GPU: {' '.join(hw.video_cards) or 'none'}"
             f" -> make -j{jobs}",
         ]
+
+    def kernel_summary(self) -> str:
+        b, k = self.cfg.build, kernels.get(self.cfg.build.kernel)
+        text = k.package.split("/")[1]
+        if k.hardened_flag and self.cfg.security.hardening == "hardened":
+            text += " with KSPP hardening options"
+        if not k.dist:
+            text += ", menuconfig during install" if b.kernel_menuconfig else ", starting config as-is"
+        if k.builds:
+            text += " (compiled during the install)"
+        return text
 
     # -- sections ---------------------------------------------------------------
     def ask_disk(self) -> None:
@@ -351,6 +363,25 @@ class Wizard:
         ], self.cfg.build.mode)
         if choice is not BACK:
             self.cfg.build.mode = choice
+        self.ask_kernel()
+
+    def ask_kernel(self) -> None:
+        b = self.cfg.build
+        choice = self.ui.select("Build: kernel", "Which Linux kernel?", [
+            Option(k.title, k.name, k.help) for k in kernels.KERNELS.values()
+        ], b.kernel)
+        if choice is not BACK:
+            b.kernel = choice
+        if b.kernel == "gentoo-sources":
+            b.kernel_menuconfig = _yes_no(
+                self.ui, "Build: kernel configuration",
+                "Open the kernel configuration menu (menuconfig) during the install?\n"
+                "The installer starts from the live system's kernel config and turns on what "
+                "disk encryption, Btrfs, snapshots and the security settings need.",
+                b.kernel_menuconfig,
+                yes_help="Review or change the config before it is built",
+                no_help="Build the starting config as it is (unattended)",
+            )
 
     def ask_security(self) -> None:
         choice = self.ui.select("Security", "Security level:", [
