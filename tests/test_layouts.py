@@ -26,7 +26,7 @@ class EncryptedLayoutTests(unittest.TestCase):
         self.assertIn("/etc/crypttab", text)
         self.assertIn('add_dracutmodules+=" crypt btrfs ugi-snapshot-overlay "', text)
         self.assertIn("rd.luks.uuid=<CRYPT_UUID>", text)
-        for needle in ("pvcreate", "lvcreate", "rd.lvm", "resume=", "  swap  ", "sys-fs/lvm2"):
+        for needle in ("pvcreate", "lvcreate", "rd.lvm", "resume=", "  swap  ", "sys-fs/lvm2", "--changed-use"):
             self.assertNotIn(needle, text)
 
 
@@ -59,6 +59,16 @@ class LvmLayoutTests(unittest.TestCase):
                       "resume=/dev/mapper/ugi-swap", t)
         self.assertIn("sys-fs/lvm2 lvm", t)
         self.assertIn("sys-fs/lvm2", t.split("in_chroot emerge --noreplace app-admin/sudo", 1)[1].splitlines()[0])
+
+    def test_lvm2_rebuilt_with_lvm_flag_before_any_initramfs(self):
+        t = self.text
+        # flag set before the @world --newuse update, which rebuilds the stage3's lvm2
+        self.assertLess(t.index("package.use/lvm2"), t.index("emerge --update --deep --newuse @world"))
+        # and checked again right before microcode/kernel trigger dracut
+        rebuild = t.index("in_chroot emerge --oneshot --changed-use sys-fs/lvm2")
+        self.assertLess(t.index("cat > /mnt/gentoo/etc/dracut.conf.d/10-ugi.conf"), rebuild)
+        self.assertLess(rebuild, t.index("emerge --noreplace sys-firmware/intel-microcode"))
+        self.assertLess(rebuild, t.index("emerge --noreplace sys-kernel/gentoo-kernel-bin"))
 
     def test_lvm_service(self):
         self.assertIn("rc-update add lvm boot", self.text)

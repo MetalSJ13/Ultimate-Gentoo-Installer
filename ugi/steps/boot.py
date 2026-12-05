@@ -11,7 +11,7 @@ from __future__ import annotations
 from .. import render
 from ..context import BTRFS_OPTS, VG_NAME, Context
 from ..log import LOG
-from . import disk
+from . import disk, portage
 
 
 def fstab(ctx: Context) -> None:
@@ -46,6 +46,8 @@ def dracut(ctx: Context) -> None:
 
 
 def microcode(ctx: Context) -> None:
+    # Installing microcode (or a kernel) rebuilds the initramfs, which needs the lvm command
+    portage.ensure_lvm_tools(ctx)
     if ctx.hw.cpu_vendor == "intel":
         ctx.run.run(["emerge", "--noreplace", "sys-firmware/intel-microcode"], chroot=True)
     elif ctx.hw.cpu_vendor == "amd":
