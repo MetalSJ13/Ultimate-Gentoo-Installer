@@ -84,8 +84,8 @@ zram-generator.
 
 | Question | Proposed | Status |
 |---|---|---|
-| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive, with `ugi selinux` showing when it's safe to enforce | to confirm |
-| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only) | to confirm |
+| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive by default, with `ugi selinux` showing when it's safe to enforce; `selinux_mode = "enforcing"` in the config for people who want it from the start | to confirm |
+| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only); the menu offers Hardened only with OpenRC | ✅ decided 2026-12-11 |
 
 ## Deferred
 
@@ -97,6 +97,14 @@ zram-generator.
 - 💤 **Hibernation on real hardware.** The LVM layout saves and restores the
   session, but a UEFI VM restarts right after resuming. Needs a bare-metal test.
 - 💤 **Hyprland.** Only when it is back in `::gentoo`.
+- 💤 **aarch64 (64-bit ARM), UEFI machines only.** Servers, cloud VMs and
+  SystemReady laptops; same disk, boot, init and security design. Changes:
+  hardware detection (no microcode, CPU flags, ARM GPU drivers), no
+  x86-64-v3 binary option, `arm64` profiles and stage3s, GRUB target, manual
+  kernel config. Test in QEMU with UEFI firmware (slow but enough to prove
+  boot, unlock and rollback). Start after the x86-64 goals above.
+  *Preparation, no extra work:* when x86-specific code is touched anyway
+  (Secure Boot, hardware extras), keep it in one per-architecture table.
 
 ## Not planned
 
