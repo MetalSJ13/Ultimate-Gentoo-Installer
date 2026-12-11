@@ -148,11 +148,38 @@ class Wizard:
             f"Desktop:   {self.desktop_summary()}",
             f"Build:     {build}",
             f"Kernel:    {self.kernel_summary()}",
-            f"Security:  {c.security.hardening}"
-            + (", GRUB editor password" if c.security.grub_password else ""),
+            f"Security:  {self.security_summary()}",
             f"Hardware:  {hw.threads} threads, {hw.ram_gib} GiB RAM, GPU: {' '.join(hw.video_cards) or 'none'}"
             f" -> make -j{jobs}",
         ]
+
+    def _accept_hardened_requirements(self) -> bool:
+        """Hardened (SELinux) needs OpenRC, no desktop and source builds; offer to switch."""
+        c = self.cfg
+        changes = []
+        if c.system.init != "openrc":
+            changes.append("init system: systemd -> OpenRC (SELinux is OpenRC-only for now)")
+        if c.desktop.profile != "none":
+            changes.append(f"desktop: {c.desktop.profile} -> none (Hardened is for minimal and server installs)")
+        if c.build.mode != "source":
+            changes.append("build mode: hybrid -> source (binary packages aren't built with the hardened "
+                           "compiler; the install takes several hours)")
+        if not changes:
+            return True
+        ok = _yes_no(
+            self.ui, "Security: Hardened needs changes",
+            "Hardened needs these changes:\n  - " + "\n  - ".join(changes) + "\nMake them?",
+            True, yes_help="Switch to Hardened", no_help="Stay on Baseline",
+        )
+        if ok:
+            c.system.init, c.desktop.profile, c.build.mode = "openrc", "none", "source"
+        return ok
+
+    def security_summary(self) -> str:
+        s = self.cfg.security
+        text = "hardened: SELinux (targeted), " + s.selinux_mode + " after first-boot labelling" \
+            if s.hardening == "hardened" else "baseline: AppArmor"
+        return text + (", GRUB editor password" if s.grub_password else "")
 
     def kernel_summary(self) -> str:
         b, k = self.cfg.build, kernels.get(self.cfg.build.kernel)
@@ -384,14 +411,26 @@ class Wizard:
             )
 
     def ask_security(self) -> None:
+        c = self.cfg
         choice = self.ui.select("Security", "Security level:", [
             Option("Baseline (recommended)", "baseline",
                    "AppArmor, firewall, kernel hardening that won't break a desktop"),
-            Option("Hardened", "hardened",
-                   "Adds init_on_free, reboot on kernel oops, no kexec, no SysRq; small speed cost"),
-        ], self.cfg.security.hardening)
-        if choice is not BACK:
-            self.cfg.security.hardening = choice
+            Option("Hardened (servers, minimal installs)", "hardened",
+                   "SELinux, hardened compiler, stricter kernel; OpenRC, no desktop, compiles everything"),
+        ], c.security.hardening)
+        if choice == "hardened" and self._accept_hardened_requirements():
+            c.security.hardening = "hardened"
+        elif choice == "baseline":
+            c.security.hardening = "baseline"
+        if c.security.hardening == "hardened":
+            mode = self.ui.select("Security: SELinux mode", (
+                "SELinux mode after the first boot labels every file?\n"
+                "Either way, 'ugi-selinux' shows what SELinux blocked or would block."), [
+                Option("Enforcing (recommended)", "enforcing", "Blocks what the policy doesn't allow"),
+                Option("Permissive", "permissive", "Only logs what it would block; switch later with ugi-selinux"),
+            ], c.security.selinux_mode)
+            if mode is not BACK:
+                c.security.selinux_mode = mode
         self.cfg.security.grub_password = _yes_no(
             self.ui, "Security: GRUB password",
             "Password-protect editing the boot menu?\n"

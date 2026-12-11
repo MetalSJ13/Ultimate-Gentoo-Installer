@@ -61,7 +61,7 @@ def make_zoneinfo():
 # Answers for a full first pass: disk, layout, TRIM, libvirt, init, hostname, region, city,
 # locale, keymap, user, desktop, build, kernel, security, GRUB password
 FULL_PASS = ["/dev/nvme0n1", "encrypted", True, False, "openrc", "workstation", "Europe", "Berlin",
-             "de_DE.UTF-8", "de-latin1", "sj", "none", "hybrid", "gentoo-kernel-bin", "hardened", True]
+             "de_DE.UTF-8", "de-latin1", "sj", "none", "source", "gentoo-kernel-bin", "hardened", "enforcing", True]
 
 
 class WizardTests(unittest.TestCase):
@@ -193,7 +193,8 @@ class WizardTests(unittest.TestCase):
         self.assertTrue(any("user" in p for p in problems))
 
     def test_desktop_with_extras(self):
-        answers = FULL_PASS[:11] + ["kde", True, False, True, True] + FULL_PASS[12:] + [wizard.SAVE]
+        answers = FULL_PASS[:11] + ["kde", True, False, True, True] + ["hybrid", "gentoo-kernel-bin", "baseline", True] \
+            + [wizard.SAVE]
         w, ui = self.wiz(answers)
         action, cfg = w.run()
         self.assertEqual(cfg.desktop.profile, "kde")

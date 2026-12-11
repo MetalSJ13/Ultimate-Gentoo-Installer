@@ -24,7 +24,7 @@ Status: ✅ done · 🚧 in progress · ⏭️ next · 💤 deferred · ❌ not 
 
 ## Next, in order
 
-### 1. ⏭️ Hardened level = SELinux (minimal and server installs)
+### 1. 🚧 Hardened level = SELinux (minimal and server installs)
 
 Replaces today's Hardened level (AppArmor + extras).
 
@@ -33,11 +33,14 @@ Replaces today's Hardened level (AppArmor + extras).
 - Policy: `targeted`; AppArmor not installed.
 - Kernel: works with all four kernel choices (`lsm=` gains `selinux`); the
   manual kernel adds the SELinux options to its required list.
-- First boot: full relabel, then reboot.
-- Starting mode: see open decisions below.
-- A `ugi selinux` helper: lists recent denials in plain language and says
-  which fix applies (boolean, relabel, per-domain permissive, local rule).
-- The menu hides desktops when Hardened is chosen, and says why.
+- Builds everything from source (`build.mode = "source"`).
+- First boot: permissive, labels every file, takes the "Fresh install"
+  snapshot, switches to the chosen mode (enforcing by default), reboots.
+- `ugi-selinux`: status and denials in plain language, the usual fixes in
+  order (boolean, relabel, per-domain permissive, local rule), and
+  `enforce` / `permissive` / `relabel` commands.
+- Choosing Hardened in the menu offers to switch to OpenRC, no desktop and
+  source builds; declining keeps Baseline.
 - Keeps the existing hardened sysctl and kernel options; `gentoo-kernel`
   gets the KSPP config as today.
 
@@ -84,7 +87,8 @@ zram-generator.
 
 | Question | Proposed | Status |
 |---|---|---|
-| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive by default, with `ugi selinux` showing when it's safe to enforce; `selinux_mode = "enforcing"` in the config for people who want it from the start | to confirm |
+| SELinux starting mode | enforcing after the first-boot relabel (as Fedora does); `selinux_mode = "permissive"` for those who want to watch the denial log first | ✅ decided 2026-12-11 |
+| Hardened and binary packages | Hardened builds everything from source: the binhost's packages aren't built with the hardened toolchain | ✅ decided 2026-12-11 |
 | SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only); the menu offers Hardened only with OpenRC | ✅ decided 2026-12-11 |
 
 ## Deferred
