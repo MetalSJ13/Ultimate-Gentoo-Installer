@@ -100,6 +100,7 @@ note here.
 | Three disk layouts | Encrypted for most; LVM + swap for hibernation; unencrypted for VMs and test machines |
 | Four kernel choices; unchosen distribution kernels masked | Covers prebuilt, source, upstream and manual; masking stops a second kernel being pulled in |
 | Hardened = SELinux targeted, minimal/server only | Testing every desktop under SELinux isn't feasible at this stage |
+| Hardened (SELinux) on OpenRC only, for now | Gentoo's SELinux stage3 exists only for OpenRC; systemd would mean converting a non-SELinux base |
 | Baseline keeps AppArmor | Works with desktops out of the box |
 | aarch64 deferred, UEFI machines only | Gentoo's binary packages and desktop stage3s cover arm64, but non-UEFI boards each boot differently; x86-64 work comes first |
 

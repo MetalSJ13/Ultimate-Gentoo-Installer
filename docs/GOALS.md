@@ -84,8 +84,8 @@ zram-generator.
 
 | Question | Proposed | Status |
 |---|---|---|
-| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive, with `ugi selinux` showing when it's safe to enforce | to confirm |
-| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only) | to confirm |
+| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive by default, with `ugi selinux` showing when it's safe to enforce; `selinux_mode = "enforcing"` in the config for people who want it from the start | to confirm |
+| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only); the menu offers Hardened only with OpenRC | ✅ decided 2026-12-11 |
 
 ## Deferred
 
