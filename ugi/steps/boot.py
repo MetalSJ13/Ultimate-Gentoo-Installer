@@ -8,7 +8,7 @@ volumes. grub-btrfs adds a snapshot submenu.
 
 from __future__ import annotations
 
-from .. import render
+from .. import kernels, render
 from ..context import BTRFS_OPTS, VG_NAME, Context
 from ..log import LOG
 from . import disk, portage
@@ -70,7 +70,48 @@ def grub_defaults(ctx: Context) -> None:
 
 def kernel(ctx: Context) -> None:
     # installkernel[dracut,grub] builds the initramfs and refreshes grub.cfg.
-    ctx.run.run(["emerge", "--noreplace", "sys-kernel/gentoo-kernel-bin"], chroot=True)
+    k = kernels.get(ctx.cfg.build.kernel)
+    if k.builds:
+        LOG.info("Building the %s from source; this takes a while.", k.title.split(",")[0])
+    if k.dist:
+        ctx.run.run(["emerge", "--noreplace", k.package], chroot=True)
+    else:
+        manual_kernel(ctx)
+
+
+SRC = "/usr/src/linux"
+
+
+def manual_kernel(ctx: Context) -> None:
+    """gentoo-sources: start from the live system's kernel config (it boots this
+    machine), or the upstream defaults, then turn on what this installer's system
+    needs. The user can change anything in menuconfig before it is built."""
+    run = ctx.run
+    run.run(["emerge", "--noreplace", "sys-kernel/gentoo-sources", *kernels.BUILD_TOOLS], chroot=True)
+    run.comment("Starting config: the live system's kernel config if it has one, else the upstream defaults")
+    run.run(["sh", "-c", f"zcat /proc/config.gz > {ctx.target(SRC)}/.config"], check=False)
+    run.run(["sh", "-c", f"cd {SRC} && {{ [ -s .config ] || make defconfig; }}"], chroot=True)
+    enable = " ".join(f"--enable {opt}" for opt in kernels.REQUIRED_OPTIONS)
+    run.run(["sh", "-c", f"cd {SRC} && scripts/config {enable} && make olddefconfig"], chroot=True)
+    if ctx.cfg.build.kernel_menuconfig:
+        LOG.info("Opening the kernel configuration. Save and exit when done; the installer then builds it.")
+        run.run(["make", "-C", SRC, "menuconfig"], chroot=True, interactive=True)
+    missing = [] if ctx.dry_run else _missing_options(ctx)
+    if missing:
+        LOG.warning("The kernel config lacks options this system relies on: %s. "
+                    "It may not boot or some features may not work.", ", ".join("CONFIG_" + o for o in missing))
+    run.run(["make", "-C", SRC, f"-j{ctx.hw.threads}"], chroot=True)
+    run.run(["make", "-C", SRC, "modules_install"], chroot=True)
+    run.run(["make", "-C", SRC, "install"], chroot=True)   # installkernel: initramfs + grub.cfg
+
+
+def _missing_options(ctx: Context) -> list[str]:
+    try:
+        text = ctx.target(f"{SRC}/.config").read_text()
+    except OSError:
+        return []
+    return [o for o in kernels.REQUIRED_OPTIONS
+            if f"CONFIG_{o}=y" not in text and f"CONFIG_{o}=m" not in text]
 
 
 def gpu(ctx: Context) -> None:

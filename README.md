@@ -21,7 +21,7 @@ cd Ultimate-Gentoo-Installer
 ```
 
 The guided menu asks for the target disk and disk layout, init system (OpenRC or systemd),
-hostname, timezone, language, keyboard, user name, desktop, build mode,
+hostname, timezone, language, keyboard, user name, desktop, build mode, kernel,
 security level and an optional GRUB password, then shows a summary.
 From there you can **install**, do a **dry run** (writes every command to
 `plan.sh` without changing anything), or **save** the answers to `ugi.toml`
@@ -89,6 +89,16 @@ GitHub runs all tests and ShellCheck on every pull request.
   > layout (booting, volumes, swap) works.
 - **Filesystem:** Btrfs with subvolumes `@`, `@home`, `@snapshots`, `@var_log`,
   `@var_cache`, `@distfiles` (+ optional `@libvirt`), zstd compression, noatime.
+- **Kernel**, chosen in the menu:
+
+  | Kernel | What it is |
+  |---|---|
+  | `gentoo-kernel-bin` (default) | Prebuilt Gentoo kernel; no compiling, updates like any package |
+  | `gentoo-kernel` | The same kernel built from source; with the Hardened security level it uses the [KSPP](https://kspp.github.io/)-recommended hardening options |
+  | `vanilla-kernel` | Unpatched upstream kernel built from source (Gentoo testing branch) |
+  | `gentoo-sources` | Manual: the installer starts from the live system's kernel config, turns on what encryption, Btrfs, snapshots and the security settings need, opens `menuconfig`, and builds it. Updating it afterwards is up to you. |
+
+  The other distribution kernels are masked, so nothing can pull in a second kernel.
 - **Boot:** GRUB on the ESP, kernels unencrypted on `/boot`; the dracut
   initramfs asks for the passphrase, unlocks the disk (one prompt) and, on the
   LVM layout, activates the volumes and resumes from hibernation.
@@ -187,9 +197,7 @@ March 2026 and is now only in an unofficial overlay.
 
 Planned, roughly in this order:
 
-1. **Kernel choice:** `gentoo-kernel-bin` (default), `gentoo-kernel`,
-   `vanilla-kernel`, or manual `gentoo-sources`; a Hardened + SELinux option
-   for minimal and server installs.
+1. **Hardened + SELinux** security level for minimal and server installs.
 2. **Secure Boot** (opt-in), using shim and a Machine Owner Key.
 3. **Hardware extras:** VM guest tools, power-profiles-daemon, periodic TRIM.
 4. **Rust options:** Rust allowed everywhere (default), no Rust in the kernel,

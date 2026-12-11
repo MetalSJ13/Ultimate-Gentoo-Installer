@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import kernels
 from .errors import UgiError
 
 BUILD_MODES = ("hybrid", "source")
@@ -66,6 +67,8 @@ class DiskConfig:
 @dataclass
 class BuildConfig:
     mode: str = "hybrid"
+    kernel: str = "gentoo-kernel-bin"   # see ugi.kernels
+    kernel_menuconfig: bool = True      # gentoo-sources only: open menuconfig during the install
 
 
 @dataclass
@@ -106,6 +109,8 @@ class Config:
             errors.append("user.name: 'root' cannot be used as the user account")
         if d.device and not d.device.startswith("/dev/"):
             errors.append(f"disk.device: {d.device!r} must be a /dev path")
+        if self.build.kernel not in kernels.NAMES:
+            errors.append(f"build.kernel: must be one of {', '.join(kernels.NAMES)}")
         if d.layout not in DISK_LAYOUTS:
             errors.append(f"disk.layout: must be one of {', '.join(DISK_LAYOUTS)}")
         if not 0 <= d.swap_gib <= MAX_SWAP_GIB:
@@ -204,6 +209,13 @@ libvirt_subvol = true           # separate no-CoW subvolume for VM images
 #           everything else compiled locally with -march=native (recommended)
 # "source": compile everything locally
 mode = "hybrid"
+# "gentoo-kernel-bin": prebuilt Gentoo kernel, no compiling (recommended)
+# "gentoo-kernel":     the same kernel built from source; with hardening = "hardened"
+#                      it is built with the KSPP-recommended hardening options
+# "vanilla-kernel":    unpatched upstream kernel, built from source (testing branch)
+# "gentoo-sources":    manual kernel: you configure it (menuconfig) and maintain it
+kernel = "gentoo-kernel-bin"
+kernel_menuconfig = true        # gentoo-sources: false = build the starting config as-is
 
 [security]
 # "baseline": defaults that should not break a desktop
