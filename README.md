@@ -195,13 +195,11 @@ March 2026 and is now only in an unofficial overlay.
 
 ## Roadmap
 
-Planned, roughly in this order:
-
-1. **Hardened + SELinux** security level for minimal and server installs.
-2. **Secure Boot** (opt-in), using shim and a Machine Owner Key.
-3. **Hardware extras:** VM guest tools, power-profiles-daemon, periodic TRIM.
-4. **Rust options:** Rust allowed everywhere (default), no Rust in the kernel,
-   or no Rust at all.
+The ordered goal list is in [docs/GOALS.md](docs/GOALS.md); scope, principles
+and past decisions are in [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md).
+Next up: a Hardened level based on SELinux (minimal and server installs), a
+review of the Baseline security defaults, opt-in Secure Boot, hardware extras,
+and Rust options.
 
 ## License
 
