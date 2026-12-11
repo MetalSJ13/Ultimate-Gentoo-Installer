@@ -23,7 +23,8 @@ def fstab(ctx: Context) -> None:
     libvirt = ctx.cfg.disk.libvirt_subvol
 
     swap = ctx.swap_dev if ctx.lvm else None
-    run.write_file(t("/etc/fstab"), render.fstab(root_uuid, efi_uuid, BTRFS_OPTS, libvirt, uid, gid, swap))
+    run.write_file(t("/etc/fstab"), render.fstab(root_uuid, efi_uuid, BTRFS_OPTS, libvirt, uid, gid, swap,
+                                                  selinux=ctx.selinux))
     if ctx.encrypted:
         crypt_uuid = disk.uuid(ctx, ctx.root_part, "CRYPT_UUID")
         run.write_file(t("/etc/crypttab"), render.crypttab(ctx.crypt_name, crypt_uuid, ctx.cfg.disk.luks_discard))
@@ -171,7 +172,9 @@ def bootloader(ctx: Context) -> None:
     run.run(["grub-install", "--target=x86_64-efi", "--efi-directory=/boot", "--bootloader-id=gentoo"], chroot=True)
     # Fallback path for firmware that ignores NVRAM boot entries
     run.run(["grub-install", "--target=x86_64-efi", "--efi-directory=/boot", "--removable"], chroot=True)
-    # A first snapshot, so the snapshot menu is never empty
-    run.run(["snapper", "--no-dbus", "-c", "root", "create", "--description", "Fresh install",
-             "--userdata", "important=yes"], chroot=True)
+    # A first snapshot, so the snapshot menu is never empty. With SELinux the files
+    # have no labels yet, so the first boot takes this snapshot after labelling them.
+    if not ctx.selinux:
+        run.run(["snapper", "--no-dbus", "-c", "root", "create", "--description", "Fresh install",
+                 "--userdata", "important=yes"], chroot=True)
     run.run(["grub-mkconfig", "-o", "/boot/grub/grub.cfg"], chroot=True)

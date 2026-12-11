@@ -1,0 +1,55 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Ultimate Gentoo Installer: label every file for SELinux on the first boot.
+#
+# Files can't be labelled while installing (the live system has no SELinux
+# policy loaded), so the install leaves SELinux permissive and a marker file
+# holding the mode chosen in the installer. This service runs once: it labels
+# every file, takes the "Fresh install" snapshot, sets the chosen mode, and
+# reboots. `ugi-selinux relabel` queues it again.
+
+description="Label all files for SELinux (once, on the first boot), then reboot"
+
+MARKER=/.ugi-selinux-relabel
+CONFIG=/etc/selinux/config
+
+depend() {
+	need localmount
+	after bootmisc
+	before net
+}
+
+start() {
+	[ -e "$MARKER" ] || return 0
+	mode=$(cat "$MARKER" 2>/dev/null)
+	case "$mode" in enforcing|permissive) ;; *) mode=enforcing ;; esac
+
+	ebegin "Labelling every file for SELinux (first boot; this can take a few minutes)"
+	# Snapshots are read-only and keep the labels they were taken with; /boot (FAT)
+	# and the tmpfs mounts get their label from fstab; the kernel labels the rest.
+	restorecon -R -F \
+		-e /.snapshots -e /boot -e /proc -e /sys -e /dev -e /run \
+		-e /tmp -e /var/tmp/portage /
+	rc=$?
+	# restorecon returns non-zero for single unlabellable files; only stop on a real failure
+	if [ "$rc" -gt 1 ]; then
+		eend 1 "restorecon failed (exit $rc); staying permissive. Run 'ugi-selinux relabel' to retry."
+		return 1
+	fi
+	eend 0
+
+	if [ ! -e /.ugi-fresh-snapshot ]; then
+		ebegin "Taking the 'Fresh install' snapshot"
+		snapper --no-dbus -c root create --description "Fresh install" --userdata important=yes \
+			&& touch /.ugi-fresh-snapshot
+		grub-mkconfig -o /boot/grub/grub.cfg >/dev/null 2>&1
+		eend $?
+	fi
+
+	sed -i "s/^SELINUX=.*/SELINUX=$mode/" "$CONFIG"
+	rm -f "$MARKER"
+	sync
+	einfo "Labels applied; SELinux will be $mode from now on. Rebooting."
+	reboot
+}

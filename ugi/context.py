@@ -38,6 +38,15 @@ class Context:
         return self.cfg.disk.device
 
     @property
+    def selinux(self) -> bool:
+        """The Hardened level: SELinux (targeted policy) instead of AppArmor."""
+        return self.cfg.security.hardening == "hardened"
+
+    @property
+    def stage3_flavor(self) -> str:
+        return "hardened-selinux-openrc" if self.selinux else self.init.stage3_flavor
+
+    @property
     def layout(self) -> str:
         return self.cfg.disk.layout
 

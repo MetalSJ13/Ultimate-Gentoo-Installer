@@ -1,0 +1,99 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# ugi-selinux: plain-language SELinux status and denials (Ultimate Gentoo Installer)
+#
+#   ugi-selinux              status and a summary of denials since boot
+#   ugi-selinux denials      every denial since boot, with the reason (audit2why)
+#   ugi-selinux enforce      switch to enforcing (refuses while there are denials; --force)
+#   ugi-selinux permissive   switch to permissive: log only, block nothing (troubleshooting)
+#   ugi-selinux relabel      label every file again on the next boot
+set -u
+
+CONFIG=/etc/selinux/config
+MARKER=/.ugi-selinux-relabel
+
+die() { echo "ugi-selinux: $*" >&2; exit 1; }
+need_root() { [ "$(id -u)" -eq 0 ] || die "run as root (sudo ugi-selinux $*)"; }
+
+current_mode() { getenforce 2>/dev/null || echo Disabled; }
+config_mode() { sed -n 's/^SELINUX=//p' "$CONFIG" 2>/dev/null; }
+
+# Denials since boot: from auditd if it runs, else from the kernel log
+denials() {
+	if command -v ausearch >/dev/null && [ -s /var/log/audit/audit.log ]; then
+		ausearch -m AVC,USER_AVC,SELINUX_ERR -ts boot 2>/dev/null
+	else
+		dmesg 2>/dev/null | grep -E 'avc: +denied'
+	fi
+}
+
+count_denials() { denials | grep -c 'avc: *denied' || true; }
+
+# "comm (source type) -> class:permission on target type" with counts
+summary() {
+	denials | grep -o 'avc: *denied.*' | sed -E \
+		's/.*\{ ([^}]*) \}.*comm="([^"]*)".*scontext=[^:]*:[^:]*:([^: ]*).*tcontext=[^:]*:[^:]*:([^: ]*).*tclass=([^ ]*).*/\2 (\3) -> \5:\1 on \4/' \
+		| sort | uniq -c | sort -rn | head -n 15
+}
+
+set_mode() {
+	sed -i "s/^SELINUX=.*/SELINUX=$1/" "$CONFIG" || die "could not update $CONFIG"
+	if [ "$1" = enforcing ]; then setenforce 1; else setenforce 0; fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+status)
+	echo "SELinux now:        $(current_mode)"
+	echo "At next boot:       $(config_mode)  (policy: $(sed -n 's/^SELINUXTYPE=//p' "$CONFIG" 2>/dev/null))"
+	[ -e "$MARKER" ] && echo "Pending:            every file is relabelled on the next boot"
+	n=$(count_denials)
+	echo "Denials since boot: $n"
+	if [ "$n" -gt 0 ]; then
+		echo
+		echo "Most frequent (program (its domain) -> what it was denied):"
+		summary
+		echo
+		echo "Details and reasons: ugi-selinux denials"
+		echo "Usual fixes, in this order:"
+		echo "  1. a boolean:        getsebool -a | grep <word>; setsebool -P <name> on"
+		echo "  2. wrong labels:     restorecon -RFv <path>"
+		echo "  3. one program only: semanage permissive -a <domain>   (the rest stays enforcing)"
+		echo "  4. a local rule:     ugi-selinux denials | audit2allow -M local-fix; semodule -i local-fix.pp"
+	elif [ "$(current_mode)" = Permissive ]; then
+		echo
+		echo "No denials: it is safe to enforce with 'sudo ugi-selinux enforce'."
+	fi
+	;;
+denials)
+	need_root "$cmd"
+	if command -v audit2why >/dev/null; then denials | audit2why; else denials; fi
+	;;
+enforce)
+	need_root "$cmd"
+	n=$(count_denials)
+	if [ "$n" -gt 0 ] && [ "${2:-}" != --force ]; then
+		die "$n denial(s) since boot; enforcing would block them. See 'ugi-selinux', or use --force."
+	fi
+	set_mode enforcing && echo "SELinux is enforcing, now and after reboots."
+	;;
+permissive)
+	need_root "$cmd"
+	set_mode permissive
+	echo "SELinux is permissive: it logs what it would block but blocks nothing."
+	echo "Switch back with 'sudo ugi-selinux enforce'."
+	;;
+relabel)
+	need_root "$cmd"
+	config_mode > "$MARKER"
+	sed -i "s/^SELINUX=.*/SELINUX=permissive/" "$CONFIG"
+	echo "Every file will be relabelled on the next boot (in permissive mode), then the system"
+	echo "reboots into $(cat "$MARKER") mode."
+	;;
+-h|--help|help)
+	sed -n '3,10p' "$0" | sed 's/^# \{0,1\}//'
+	;;
+*)
+	die "unknown command '$cmd' (try: ugi-selinux --help)"
+	;;
+esac

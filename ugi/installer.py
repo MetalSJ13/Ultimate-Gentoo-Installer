@@ -52,6 +52,7 @@ PLAN: list[Step] = [
     Step("sysctl", system.sysctl, "Kernel hardening (sysctl)"),
     Step("sudo", system.sudo, "sudo"),
     Step("services", system.services, "Enable services"),
+    Step("selinux", system.selinux, "SELinux first-boot labelling (Hardened)"),
     # Desktop before the password prompts, so the long part runs unattended
     Step("desktop_profile", desktop.configure, "Desktop: Portage profile and USE flags"),
     Step("desktop_world", desktop.world, "Desktop: update @world"),

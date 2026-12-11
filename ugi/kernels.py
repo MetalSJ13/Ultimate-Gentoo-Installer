@@ -69,6 +69,8 @@ REQUIRED_OPTIONS = [
     # security modules used on the kernel command line
     "SECURITY", "SECURITYFS", "SECURITY_APPARMOR", "SECURITY_LANDLOCK", "SECURITY_YAMA",
     "SECURITY_LOCKDOWN_LSM", "BPF_LSM",
+    # SELinux (Hardened level): the module, its network hooks, audit, labels on tmpfs
+    "SECURITY_SELINUX", "SECURITY_NETWORK", "AUDIT", "TMPFS_XATTR",
     # firewall (ufw on nftables/iptables) and early microcode
     "NETFILTER", "NF_TABLES", "MICROCODE",
 ]
