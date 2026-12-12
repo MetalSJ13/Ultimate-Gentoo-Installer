@@ -45,9 +45,15 @@ kernel = "gentoo-kernel-bin"
 kernel_menuconfig = true        # gentoo-sources: false = build the starting config as-is
 
 [security]
-# "baseline": defaults that should not break a desktop
-# "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
+# "baseline": AppArmor and defaults that should not break a desktop
+# "hardened": for minimal and server installs (no desktop, OpenRC, build.mode = "source").
+#             SELinux (targeted policy) instead of AppArmor, Gentoo's hardened toolchain
+#             (_FORTIFY_SOURCE=3, C++ assertions), init_on_free=1, reboot on kernel oops,
+#             kexec off, SysRq off
 hardening = "baseline"
+# hardened only: SELinux mode after the first boot labels every file
+# "enforcing" (recommended) or "permissive" (only logs what it would block)
+selinux_mode = "enforcing"
 # true: password-protect editing boot entries and GRUB's command line.
 # Normal boots still need no GRUB password (only the disk passphrase);
 # booting a snapshot from the GRUB menu does ask for it.

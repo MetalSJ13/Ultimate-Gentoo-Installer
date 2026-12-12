@@ -24,7 +24,7 @@ Status: ✅ done · 🚧 in progress · ⏭️ next · 💤 deferred · ❌ not 
 
 ## Next, in order
 
-### 1. ⏭️ Hardened level = SELinux (minimal and server installs)
+### 1. 🚧 Hardened level = SELinux (minimal and server installs)
 
 Replaces today's Hardened level (AppArmor + extras).
 
@@ -33,11 +33,14 @@ Replaces today's Hardened level (AppArmor + extras).
 - Policy: `targeted`; AppArmor not installed.
 - Kernel: works with all four kernel choices (`lsm=` gains `selinux`); the
   manual kernel adds the SELinux options to its required list.
-- First boot: full relabel, then reboot.
-- Starting mode: see open decisions below.
-- A `ugi selinux` helper: lists recent denials in plain language and says
-  which fix applies (boolean, relabel, per-domain permissive, local rule).
-- The menu hides desktops when Hardened is chosen, and says why.
+- Builds everything from source (`build.mode = "source"`).
+- First boot: permissive, labels every file, takes the "Fresh install"
+  snapshot, switches to the chosen mode (enforcing by default), reboots.
+- `ugi-selinux`: status and denials in plain language, the usual fixes in
+  order (boolean, relabel, per-domain permissive, local rule), and
+  `enforce` / `permissive` / `relabel` commands.
+- Choosing Hardened in the menu offers to switch to OpenRC, no desktop and
+  source builds; declining keeps Baseline.
 - Keeps the existing hardened sysctl and kernel options; `gentoo-kernel`
   gets the KSPP config as today.
 
@@ -84,8 +87,9 @@ zram-generator.
 
 | Question | Proposed | Status |
 |---|---|---|
-| SELinux starting mode: permissive until the denial log is clean, or enforcing after the first-boot relabel | permissive, with `ugi selinux` showing when it's safe to enforce | to confirm |
-| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only) | to confirm |
+| SELinux starting mode | enforcing after the first-boot relabel (as Fedora does); `selinux_mode = "permissive"` for those who want to watch the denial log first | ✅ decided 2026-12-11 |
+| Hardened and binary packages | Hardened builds everything from source: the binhost's packages aren't built with the hardened toolchain | ✅ decided 2026-12-11 |
+| SELinux with systemd | OpenRC only for now (Gentoo's SELinux stage3 is OpenRC-only); the menu offers Hardened only with OpenRC | ✅ decided 2026-12-11 |
 
 ## Deferred
 
@@ -97,6 +101,14 @@ zram-generator.
 - 💤 **Hibernation on real hardware.** The LVM layout saves and restores the
   session, but a UEFI VM restarts right after resuming. Needs a bare-metal test.
 - 💤 **Hyprland.** Only when it is back in `::gentoo`.
+- 💤 **aarch64 (64-bit ARM), UEFI machines only.** Servers, cloud VMs and
+  SystemReady laptops; same disk, boot, init and security design. Changes:
+  hardware detection (no microcode, CPU flags, ARM GPU drivers), no
+  x86-64-v3 binary option, `arm64` profiles and stage3s, GRUB target, manual
+  kernel config. Test in QEMU with UEFI firmware (slow but enough to prove
+  boot, unlock and rollback). Start after the x86-64 goals above.
+  *Preparation, no extra work:* when x86-specific code is touched anyway
+  (Secure Boot, hardware extras), keep it in one per-architecture table.
 
 ## Not planned
 

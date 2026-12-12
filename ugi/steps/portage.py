@@ -7,10 +7,29 @@ from ..context import Context
 from ..log import LOG
 
 PROFILE = "default/linux/amd64/23.0/desktop"   # + "/systemd" for systemd
+SELINUX_PROFILE = "default/linux/amd64/23.0/hardened/selinux"
+SELINUX_TYPE = "targeted"
+# For the targeted policy, until the first boot has labelled every file
+SELINUX_CONFIG = f"""\
+# Written by Ultimate Gentoo Installer. Starts permissive; the first boot labels
+# every file, then switches to the mode chosen in the installer (ugi-selinux shows status).
+SELINUX=permissive
+SELINUXTYPE={SELINUX_TYPE}
+"""
 
 
 def base_profile(ctx: Context) -> str:
+    if ctx.selinux:
+        return SELINUX_PROFILE
     return PROFILE + ctx.init.profile_suffix
+
+
+APPARMOR_PACKAGES = ["sys-apps/apparmor", "sys-apps/apparmor-utils"]
+SELINUX_PACKAGES = [
+    "sys-apps/policycoreutils",    # restorecon, semodule, sestatus, setsebool, rlpkg
+    "sys-apps/selinux-python",     # semanage, audit2why, audit2allow
+    "sys-process/audit",           # auditd: the denial log ugi-selinux reads
+]
 
 BASE_PACKAGES = [
     "app-admin/sudo",
@@ -22,8 +41,6 @@ BASE_PACKAGES = [
     "net-firewall/ufw",
     "net-misc/networkmanager",
     "net-wireless/iwd",
-    "sys-apps/apparmor",
-    "sys-apps/apparmor-utils",
     "sys-apps/pciutils",
     "sys-boot/efibootmgr",
     "sys-boot/grub",
@@ -64,6 +81,10 @@ def configure(ctx: Context) -> None:
     run.write_file(t("/etc/portage/package.use/installkernel"), "sys-kernel/installkernel dracut grub\n")
     run.write_file(t("/etc/portage/package.use/networkmanager"), "net-misc/networkmanager iwd -wpa_supplicant\n")
     kernel_config(ctx)
+    if ctx.selinux:
+        # Before the @world update: building policy for a store that isn't the
+        # configured one fails (the stage3's default is "strict").
+        run.write_file(t("/etc/selinux/config"), SELINUX_CONFIG)
     if ctx.lvm:
         # The stage3 already has lvm2 built with USE=-lvm (device-mapper only, Gentoo's
         # default since 2023). Set the flag before the @world update so --newuse rebuilds it.
@@ -152,11 +173,11 @@ def ensure_lvm_tools(ctx: Context) -> None:
 
 
 def base_packages(ctx: Context) -> None:
-    extra = list(ctx.init.extra_packages)
+    extra = list(ctx.init.extra_packages) + (SELINUX_PACKAGES if ctx.selinux else APPARMOR_PACKAGES)
     if ctx.lvm:
         extra.append("sys-fs/lvm2")   # recorded in @world so it is never removed
     ctx.run.run(["emerge", "--noreplace", *BASE_PACKAGES, *extra], chroot=True)
-    for pkg in OPTIONAL_PACKAGES:
+    for pkg in ([] if ctx.selinux else OPTIONAL_PACKAGES):
         if ctx.run.run(["emerge", "--noreplace", pkg], chroot=True, check=False) != 0:
             LOG.warning("Could not install optional package %s; continuing.", pkg)
 

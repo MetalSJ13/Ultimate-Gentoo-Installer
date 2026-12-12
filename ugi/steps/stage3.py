@@ -21,7 +21,7 @@ def stage3_urls(flavor: str) -> tuple[str, str, re.Pattern[str]]:
 
 def run(ctx: Context) -> None:
     ctx.run.comment("Stage3: download, verify, extract")
-    STAGE3_BASE, STAGE3_INDEX, STAGE3_RE = stage3_urls(ctx.init.stage3_flavor)
+    STAGE3_BASE, STAGE3_INDEX, STAGE3_RE = stage3_urls(ctx.stage3_flavor)
     work = ctx.target("/.ugi-download")
     gnupg = work / "gnupg"
     env = {"GNUPGHOME": str(gnupg)}

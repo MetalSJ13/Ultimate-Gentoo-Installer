@@ -43,7 +43,7 @@ to be Gentoo experts.
 
 | Area | In scope | Out of scope |
 |---|---|---|
-| Hardware | x86-64, UEFI | other architectures, legacy BIOS boot |
+| Hardware | x86-64, UEFI. Later (deferred): aarch64 UEFI machines | legacy BIOS boot; Raspberry Pi and other U-Boot/device-tree boards; Apple Silicon; 32-bit ARM; other architectures |
 | Disk | whole disk, GPT: ESP + one of three layouts (encrypted, encrypted LVM + swap, unencrypted) | dual-boot, custom partitioning, multiple disks, RAID |
 | Filesystem | Btrfs with subvolumes and Snapper | ext4, XFS, ZFS, bcachefs |
 | Encryption | LUKS2 (argon2id), unlocked by the dracut initramfs | GRUB-side decryption, TPM unlock (for now) |
@@ -100,7 +100,9 @@ note here.
 | Three disk layouts | Encrypted for most; LVM + swap for hibernation; unencrypted for VMs and test machines |
 | Four kernel choices; unchosen distribution kernels masked | Covers prebuilt, source, upstream and manual; masking stops a second kernel being pulled in |
 | Hardened = SELinux targeted, minimal/server only | Testing every desktop under SELinux isn't feasible at this stage |
+| Hardened (SELinux) on OpenRC only, for now | Gentoo's SELinux stage3 exists only for OpenRC; systemd would mean converting a non-SELinux base |
 | Baseline keeps AppArmor | Works with desktops out of the box |
+| aarch64 deferred, UEFI machines only | Gentoo's binary packages and desktop stage3s cover arm64, but non-UEFI boards each boot differently; x86-64 work comes first |
 
 ## How to propose a change
 

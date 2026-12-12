@@ -60,6 +60,8 @@ OPENRC = InitSystem(
     desktop_packages=["gui-libs/display-manager-init"],   # starts the login screen
     services={
         "apparmor": ("apparmor", "boot"),
+        "selinux-relabel": ("ugi-selinux-relabel", "boot"),   # first boot only; then a no-op
+        "auditd": ("auditd", "boot"),
         "zram": ("zram-init", "boot"),
         "lvm": ("lvm", "boot"),
         "logind": ("elogind", "boot"),
@@ -85,6 +87,8 @@ SYSTEMD = InitSystem(
     extra_packages=["sys-apps/zram-generator"],
     services={
         "apparmor": "apparmor.service",
+        "selinux-relabel": None,            # Hardened (SELinux) is OpenRC-only for now
+        "auditd": "auditd.service",
         "zram": None,                       # zram-generator creates the swap unit at boot
         "lvm": None,                        # udev activates the volumes
         "logind": None,                     # systemd-logind is part of systemd

@@ -19,6 +19,7 @@ from .errors import UgiError
 
 BUILD_MODES = ("hybrid", "source")
 HARDENING_LEVELS = ("baseline", "hardened")
+SELINUX_MODES = ("enforcing", "permissive")
 # encrypted:     LUKS2 -> Btrfs
 # encrypted-lvm: LUKS2 -> LVM -> Btrfs root volume + swap volume (hibernation)
 # unencrypted:   Btrfs directly on the partition
@@ -74,6 +75,7 @@ class BuildConfig:
 @dataclass
 class SecurityConfig:
     hardening: str = "baseline"
+    selinux_mode: str = "enforcing"   # hardened only: mode after the first-boot relabel
     grub_password: bool = False   # protect GRUB's editor/console; normal boots need no GRUB password
 
 
@@ -121,6 +123,19 @@ class Config:
             errors.append(f"build.mode: must be one of {', '.join(BUILD_MODES)}")
         if sec.hardening not in HARDENING_LEVELS:
             errors.append(f"security.hardening: must be one of {', '.join(HARDENING_LEVELS)}")
+        if sec.selinux_mode not in SELINUX_MODES:
+            errors.append(f"security.selinux_mode: must be one of {', '.join(SELINUX_MODES)}")
+        if sec.hardening == "hardened":
+            # SELinux: Gentoo's SELinux stage3 is OpenRC-only; desktops aren't tested
+            # under SELinux yet; binary packages aren't built with the hardened toolchain.
+            if s.init != "openrc":
+                errors.append('security.hardening = "hardened" (SELinux) needs system.init = "openrc" for now')
+            if self.desktop.profile != "none":
+                errors.append('security.hardening = "hardened" (SELinux) is for minimal and server installs; '
+                              'set desktop.profile = "none"')
+            if b.mode != "source":
+                errors.append('security.hardening = "hardened" builds everything with the hardened toolchain; '
+                              'set build.mode = "source"')
         return errors
 
 
@@ -218,9 +233,15 @@ kernel = "gentoo-kernel-bin"
 kernel_menuconfig = true        # gentoo-sources: false = build the starting config as-is
 
 [security]
-# "baseline": defaults that should not break a desktop
-# "hardened": adds init_on_free=1, reboot on kernel oops, kexec off, SysRq off
+# "baseline": AppArmor and defaults that should not break a desktop
+# "hardened": for minimal and server installs (no desktop, OpenRC, build.mode = "source").
+#             SELinux (targeted policy) instead of AppArmor, Gentoo's hardened toolchain
+#             (_FORTIFY_SOURCE=3, C++ assertions), init_on_free=1, reboot on kernel oops,
+#             kexec off, SysRq off
 hardening = "baseline"
+# hardened only: SELinux mode after the first boot labels every file
+# "enforcing" (recommended) or "permissive" (only logs what it would block)
+selinux_mode = "enforcing"
 # true: password-protect editing boot entries and GRUB's command line.
 # Normal boots still need no GRUB password (only the disk passphrase);
 # booting a snapshot from the GRUB menu does ask for it.

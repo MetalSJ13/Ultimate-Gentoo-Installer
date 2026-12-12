@@ -11,7 +11,7 @@ from ..errors import UgiError
 from ..log import LOG
 
 # Logical names, mapped to OpenRC scripts or systemd units by ugi.initsys
-SERVICES = ["apparmor", "zram", "logind", "network", "timesync", "cron", "firewall",
+SERVICES = ["zram", "logind", "network", "timesync", "cron", "firewall",
             "grub-btrfsd", "nvidia", "snapper-timeline", "snapper-cleanup"]
 INCLUDEDIR_RE = re.compile(r"^[@#]includedir\s+/etc/sudoers\.d\s*$", re.MULTILINE)
 USER_GROUPS = ["users", "wheel", "audio", "video", "input", "usb"]
@@ -100,7 +100,19 @@ def services(ctx: Context) -> None:
         # without disabling anything already configured.
         ctx.run.run(["systemd-machine-id-setup"], chroot=True)
         ctx.run.run(["systemctl", "preset-all", "--preset-mode=enable-only"], chroot=True)
-    enable_services(ctx, (["lvm"] if ctx.lvm else []) + SERVICES)
+    security = ["selinux-relabel", "auditd"] if ctx.selinux else ["apparmor"]
+    enable_services(ctx, security + (["lvm"] if ctx.lvm else []) + SERVICES)
+
+
+def selinux(ctx: Context) -> None:
+    """Hardened level: the first-boot relabel service, ugi-selinux, and the marker
+    that holds the mode to switch to once every file is labelled."""
+    if not ctx.selinux:
+        return
+    run, t = ctx.run, ctx.target
+    run.write_file(t("/etc/init.d/ugi-selinux-relabel"), render.data_file("ugi-selinux-relabel.initd"), mode=0o755)
+    run.write_file(t("/usr/local/sbin/ugi-selinux"), render.data_file("ugi-selinux"), mode=0o755)
+    run.write_file(t("/.ugi-selinux-relabel"), ctx.cfg.security.selinux_mode + "\n")
 
 
 def users(ctx: Context) -> None:
@@ -143,3 +155,7 @@ def _existing_groups(ctx: Context, wanted: list[str]) -> list[str]:
 
 def finish(ctx: Context) -> None:
     ctx.run.run(["sh", "-c", "rm -f /stage3-*.tar.*"], chroot=True, check=False)
+    if ctx.selinux:
+        # Labels work again once the installed system boots with its policy
+        ctx.run.run(["sed", "-i", f"/^{render.INSTALL_ONLY_BEGIN}$/,/^{render.INSTALL_ONLY_END}$/d",
+                     str(ctx.target("/etc/portage/make.conf"))])

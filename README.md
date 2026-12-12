@@ -113,7 +113,17 @@ GitHub runs all tests and ShellCheck on every pull request.
   QXL, VMware, hybrid laptops) and CPU microcode.
 - **Security (baseline):** AppArmor, `lsm=landlock,lockdown,yama,integrity,apparmor,bpf`,
   sysctl hardening, ufw (deny incoming), iwd with MAC randomization,
-  sudo for `wheel`, zram swap. An opt-in **hardened** tier adds more.
+  sudo for `wheel`, zram swap.
+- **Security (hardened, opt-in):** for minimal and server installs, with
+  OpenRC, no desktop, and everything compiled from source (expect several
+  hours). Uses Gentoo's hardened SELinux base system and profile (fortify
+  level 3, C++ library assertions), **SELinux with the targeted policy**
+  instead of AppArmor (network services such as SSH are confined; programs
+  you start run unconfined), plus `init_on_free=1`, reboot on kernel oops,
+  no kexec and no SysRq. The first boot labels every file, takes the "Fresh
+  install" snapshot and reboots into enforcing mode (or permissive, if chosen).
+  `ugi-selinux` shows the status and any denials with the usual fixes;
+  `ugi-selinux enforce|permissive|relabel` changes the mode or relabels.
   Optionally, a **GRUB password** protects editing boot entries and the GRUB
   console. Normal boots still only ask for the disk passphrase; booting a
   snapshot from the GRUB menu asks for the GRUB password.
@@ -197,7 +207,7 @@ March 2026 and is now only in an unofficial overlay.
 
 The ordered goal list is in [docs/GOALS.md](docs/GOALS.md); scope, principles
 and past decisions are in [docs/PROJECT_CONTEXT.md](docs/PROJECT_CONTEXT.md).
-Next up: a Hardened level based on SELinux (minimal and server installs), a
+Next up: finishing and testing the SELinux-based Hardened level, a
 review of the Baseline security defaults, opt-in Secure Boot, hardware extras,
 and Rust options.
 
