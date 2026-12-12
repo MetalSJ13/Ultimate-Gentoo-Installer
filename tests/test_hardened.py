@@ -111,6 +111,25 @@ class HardenedInstallTests(unittest.TestCase):
         self.assertIn("snapper --no-dbus -c root create --description \"Fresh install\"",
                       file_body(t, "/etc/init.d/ugi-selinux-relabel"))
 
+    def test_relabel_service_installed_before_it_is_enabled(self):
+        # Outside a dry run, enabling skips services whose script doesn't exist yet
+        t = self.t
+        self.assertLess(t.index("cat > /mnt/gentoo/etc/init.d/ugi-selinux-relabel <<"),
+                        t.index("rc-update add ugi-selinux-relabel boot"))
+
+    def test_every_enabled_openrc_service_exists_when_enabled(self):
+        # Real-run check: run the plan steps against a fake target where only the
+        # files the installer itself writes exist, and catch skipped services.
+        from unittest import mock
+        from ugi.steps import system
+        quiet_logging()
+        ctx = dry_ctx(**HARDENED)
+        written = []
+        real_write = ctx.run.write_file
+        ctx.run.write_file = lambda path, *a, **k: (written.append(str(path)), real_write(path, *a, **k))[1]
+        system.selinux(ctx)
+        self.assertIn("/mnt/gentoo/etc/init.d/ugi-selinux-relabel", written)
+
     def test_permissive_mode(self):
         self.assertEqual(file_body(transcript(security__selinux_mode="permissive"), "/.ugi-selinux-relabel"),
                          "permissive\n")

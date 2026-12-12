@@ -51,8 +51,10 @@ PLAN: list[Step] = [
     Step("zram", system.zram, "zram swap"),
     Step("sysctl", system.sysctl, "Kernel hardening (sysctl)"),
     Step("sudo", system.sudo, "sudo"),
-    Step("services", system.services, "Enable services"),
+    # Before "services": it installs the first-boot labelling service, which "services"
+    # then enables (services whose script doesn't exist yet are skipped as not installed)
     Step("selinux", system.selinux, "SELinux first-boot labelling (Hardened)"),
+    Step("services", system.services, "Enable services"),
     # Desktop before the password prompts, so the long part runs unattended
     Step("desktop_profile", desktop.configure, "Desktop: Portage profile and USE flags"),
     Step("desktop_world", desktop.world, "Desktop: update @world"),
